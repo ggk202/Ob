@@ -566,8 +566,8 @@ async function bootstrap(): Promise<void> {
       simState.activeShipId = vanguardShip.id;
       syncActiveShipHeader();
       refreshTrajectory();
-      updateShadowExtent(86);
-      orbitCam.setTargetDistance(225);
+      updateShadowExtent(96);
+      orbitCam.setTargetDistance(240);
     } else if (mode === 'earth') {
       orbitCam.setTargetDistance(earthBody.radiusM * 3.2);
     } else {
