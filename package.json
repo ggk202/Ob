@@ -1,0 +1,21 @@
+{
+  "name": "orbital-duel",
+  "private": true,
+  "version": "0.1.0",
+  "description": "Near-future hard sci-fi 3D orbital warship tactical combat game scaffold",
+  "type": "module",
+  "scripts": {
+    "dev": "vite",
+    "build": "tsc && vite build",
+    "preview": "vite preview",
+    "typecheck": "tsc --noEmit"
+  },
+  "dependencies": {
+    "three": "^0.170.0"
+  },
+  "devDependencies": {
+    "@types/three": "^0.170.0",
+    "typescript": "^5.6.3",
+    "vite": "^6.0.0"
+  }
+}

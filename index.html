@@ -1,0 +1,168 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Orbital Duel — Tactical N-Body Scaffold</title>
+    <meta
+      name="description"
+      content="Near-future hard sci-fi 3D orbital space combat engine scaffold featuring float64 Earth-Moon N-body integration, floating-origin rendering, and seamless zoom."
+    />
+  </head>
+  <body>
+    <canvas id="viewport" aria-label="Orbital Duel 3D tactical viewport"></canvas>
+
+    <!-- Screen-projected orbital markers (ship / planetary bodies) -->
+    <div id="markers-layer" aria-hidden="true">
+      <div id="marker-earth" class="orbital-marker orbital-marker--body">
+        <span class="marker-reticle"></span>
+        <span class="marker-label">EARTH</span>
+      </div>
+      <div id="marker-moon" class="orbital-marker orbital-marker--body">
+        <span class="marker-reticle"></span>
+        <span class="marker-label">MOON</span>
+      </div>
+      <div id="marker-ship" class="orbital-marker orbital-marker--ship">
+        <span class="marker-reticle"></span>
+        <span class="marker-label">
+          <span class="marker-name">KESTREL-01</span>
+          <span id="marker-ship-dist" class="marker-dist"></span>
+        </span>
+      </div>
+    </div>
+
+    <!-- Tactical HUD Overlay -->
+    <div id="hud">
+      <header class="hud-top">
+        <div class="hud-panel hud-brand">
+          <div class="brand-title-row">
+            <h1 class="brand-title">ORBITAL DUEL</h1>
+            <span class="brand-sub">N-BODY SCAFFOLD</span>
+          </div>
+          <div class="focus-group" role="group" aria-label="Camera focus target">
+            <span class="control-label">FOCUS</span>
+            <button type="button" class="hud-btn is-active" data-focus="ship" id="btn-focus-ship">
+              KESTREL-01 <kbd>1</kbd>
+            </button>
+            <button type="button" class="hud-btn" data-focus="earth" id="btn-focus-earth">
+              EARTH <kbd>2</kbd>
+            </button>
+            <button type="button" class="hud-btn" data-focus="moon" id="btn-focus-moon">
+              MOON <kbd>3</kbd>
+            </button>
+          </div>
+        </div>
+
+        <div class="hud-panel hud-time">
+          <button
+            type="button"
+            id="btn-pause"
+            class="hud-btn hud-btn--state"
+            aria-pressed="false"
+          >
+            <span class="state-indicator"></span>
+            <span id="pause-label">RUNNING</span>
+            <kbd>SPACE</kbd>
+          </button>
+
+          <div class="warp-group" role="group" aria-label="Simulation time warp">
+            <span class="control-label">WARP</span>
+            <button type="button" class="hud-btn is-active" data-warp="1">1× </button>
+            <button type="button" class="hud-btn" data-warp="10">10×</button>
+            <button type="button" class="hud-btn" data-warp="50">50×</button>
+            <button type="button" class="hud-btn" data-warp="250">250×</button>
+            <button type="button" class="hud-btn" data-warp="1000">1000×</button>
+            <button type="button" class="hud-btn" data-warp="5000">5000×</button>
+          </div>
+
+          <div class="clock-readout">
+            <span class="control-label">MET</span>
+            <span id="sim-clock" class="mono-val">T+ 00d 00:00:00</span>
+          </div>
+        </div>
+      </header>
+
+      <footer class="hud-bottom">
+        <section class="hud-panel telemetry-panel" aria-label="Vessel and orbital telemetry">
+          <div class="telemetry-col">
+            <div class="panel-header">
+              <span id="telem-ship-name" class="panel-title">KESTREL-01</span>
+              <span id="telem-model-badge" class="asset-badge">LOADING</span>
+            </div>
+            <div class="telemetry-grid">
+              <div class="telem-item">
+                <span class="telem-label">CLASS</span>
+                <span id="telem-ship-class" class="telem-val">Corvette</span>
+              </div>
+              <div class="telem-item">
+                <span class="telem-label">MASS (WET/DRY)</span>
+                <span id="telem-mass" class="telem-val mono-val">1,680 / 1,200 t</span>
+              </div>
+              <div class="telem-item">
+                <span class="telem-label">PROPELLANT</span>
+                <span id="telem-propellant" class="telem-val mono-val">480.0 t (100%)</span>
+              </div>
+              <div class="telem-item">
+                <span class="telem-label">AVAILABLE Δv</span>
+                <span id="telem-deltav" class="telem-val mono-val">3,960 m/s</span>
+              </div>
+              <div class="telem-item">
+                <span class="telem-label">HARDPOINTS</span>
+                <span id="telem-hardpoints" class="telem-val mono-val">5 INDEXED</span>
+              </div>
+              <div class="telem-item">
+                <span class="telem-label">CAMERA RANGE</span>
+                <span id="telem-cam-dist" class="telem-val mono-val">110 m</span>
+              </div>
+            </div>
+          </div>
+
+          <div class="telemetry-divider"></div>
+
+          <div class="telemetry-col">
+            <div class="panel-header">
+              <span class="panel-title">ORBITAL TELEMETRY</span>
+              <span id="telem-ref-body" class="ref-tag">REF: EARTH</span>
+            </div>
+            <div class="telemetry-grid">
+              <div class="telem-item">
+                <span class="telem-label">ALTITUDE</span>
+                <span id="telem-alt" class="telem-val mono-val">—</span>
+              </div>
+              <div class="telem-item">
+                <span class="telem-label">REL VELOCITY</span>
+                <span id="telem-vel" class="telem-val mono-val">—</span>
+              </div>
+              <div class="telem-item">
+                <span class="telem-label">APOAPSIS</span>
+                <span id="telem-apo" class="telem-val mono-val">—</span>
+              </div>
+              <div class="telem-item">
+                <span class="telem-label">PERIAPSIS</span>
+                <span id="telem-peri" class="telem-val mono-val">—</span>
+              </div>
+              <div class="telem-item">
+                <span class="telem-label">ECCENTRICITY</span>
+                <span id="telem-ecc" class="telem-val mono-val">—</span>
+              </div>
+              <div class="telem-item">
+                <span class="telem-label">PERIOD</span>
+                <span id="telem-period" class="telem-val mono-val">—</span>
+              </div>
+            </div>
+          </div>
+        </section>
+
+        <aside class="hud-panel controls-legend" aria-label="Viewport controls">
+          <span><strong>DRAG</strong> Orbit</span>
+          <span><strong>SCROLL</strong> Zoom (12 m – 950 Mm)</span>
+          <span><strong>SPACE</strong> Pause</span>
+          <span><strong>1 / 2 / 3</strong> Focus</span>
+          <span><strong>[ / ]</strong> Time Warp</span>
+        </aside>
+      </footer>
+    </div>
+
+    <script type="module" src="/src/main.ts"></script>
+  </body>
+</html>
