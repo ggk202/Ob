@@ -6,6 +6,18 @@ import type { HardpointDef, ShipBlueprint } from '../data/shipSchema.ts';
 export interface RadiatorNodes {
   panel: THREE.Object3D;
   pivot: THREE.Object3D | null;
+  /** Initial local quaternion of pivot preserved so hinge swings stay relative to rest pose. */
+  restQuat: THREE.Quaternion;
+}
+
+export interface TurretRig {
+  hardpointId: string;
+  baseNode: THREE.Object3D;
+  yawNode: THREE.Object3D;
+  pitchNode: THREE.Object3D;
+  boreAxis: '-Z' | '+Y';
+  currentYaw: number;
+  currentPitch: number;
 }
 
 export interface IndexedShipNodes {
@@ -14,6 +26,8 @@ export interface IndexedShipNodes {
   reactorCore: THREE.Object3D | null;
   tanks: Map<string, THREE.Object3D>;
   radiators: Map<string, RadiatorNodes>;
+  radiatorMaterials: THREE.MeshStandardMaterial[];
+  turrets: Map<string, TurretRig>;
   hardpoints: Map<string, THREE.Object3D>;
 }
 
@@ -31,9 +45,44 @@ gltfLoader.setDRACOLoader(dracoLoader);
 const GLTF_BINARY_MAGIC = 0x46546c67; // 'glTF' little-endian
 
 /**
- * Traverses a ship scene graph and indexes required/optional nodes matching docs/GLB_SHIP_SPEC.md.
+ * Clones MeshStandardMaterials on all radiator_* meshes so each ship/drone instance has an
+ * independent emissive blackbody shader state without mutating shared template materials.
  */
-export function indexShipNodes(root: THREE.Object3D): IndexedShipNodes {
+function isolateRadiatorMaterials(radiatorPanels: Map<string, THREE.Object3D>): THREE.MeshStandardMaterial[] {
+  const matCache = new Map<THREE.Material, THREE.MeshStandardMaterial>();
+  const uniqueClones: THREE.MeshStandardMaterial[] = [];
+
+  for (const panel of radiatorPanels.values()) {
+    panel.traverse((child) => {
+      if (!(child instanceof THREE.Mesh)) return;
+      const cloneOne = (m: THREE.Material): THREE.Material => {
+        if (!(m instanceof THREE.MeshStandardMaterial)) return m;
+        let cloned = matCache.get(m);
+        if (!cloned) {
+          cloned = m.clone();
+          cloned.emissive = new THREE.Color(0x000000);
+          cloned.emissiveIntensity = 0;
+          matCache.set(m, cloned);
+          uniqueClones.push(cloned);
+        }
+        return cloned;
+      };
+      if (Array.isArray(child.material)) {
+        child.material = child.material.map(cloneOne);
+      } else if (child.material) {
+        child.material = cloneOne(child.material);
+      }
+    });
+  }
+
+  return uniqueClones;
+}
+
+/**
+ * Traverses a ship scene graph and indexes required/optional nodes matching docs/GLB_SHIP_SPEC.md,
+ * including 2-axis turret (`*_yaw` / `*_pitch`) hierarchies and isolated radiator materials.
+ */
+export function indexShipNodes(root: THREE.Object3D, blueprint?: ShipBlueprint): IndexedShipNodes {
   const tanks = new Map<string, THREE.Object3D>();
   const radiatorPanels = new Map<string, THREE.Object3D>();
   const radiatorPivots = new Map<string, THREE.Object3D>();
@@ -69,10 +118,48 @@ export function indexShipNodes(root: THREE.Object3D): IndexedShipNodes {
 
   const radiators = new Map<string, RadiatorNodes>();
   for (const [name, panel] of radiatorPanels.entries()) {
+    const pivot = radiatorPivots.get(name) ?? null;
     radiators.set(name, {
       panel,
-      pivot: radiatorPivots.get(name) ?? null,
+      pivot,
+      restQuat: pivot ? pivot.quaternion.clone() : new THREE.Quaternion(),
     });
+  }
+
+  const radiatorMaterials = isolateRadiatorMaterials(radiatorPanels);
+
+  // Discover articulated 2-axis turret joints (`*_yaw` -> `*_pitch`) under every weapon hardpoint
+  const turrets = new Map<string, TurretRig>();
+  const hpDefById = new Map<string, HardpointDef>();
+  if (blueprint) {
+    for (const def of blueprint.hardpoints) {
+      hpDefById.set(def.id, def);
+    }
+  }
+
+  for (const [hpId, baseNode] of hardpoints.entries()) {
+    let yawNode: THREE.Object3D | null = null;
+    let pitchNode: THREE.Object3D | null = null;
+    baseNode.traverse((child) => {
+      if (child === baseNode || !child.name) return;
+      if (!yawNode && child.name.endsWith('_yaw')) {
+        yawNode = child;
+      } else if (!pitchNode && child.name.endsWith('_pitch')) {
+        pitchNode = child;
+      }
+    });
+    if (yawNode && pitchNode) {
+      const def = hpDefById.get(hpId);
+      turrets.set(hpId, {
+        hardpointId: hpId,
+        baseNode,
+        yawNode,
+        pitchNode,
+        boreAxis: def?.boreAxis ?? '-Z',
+        currentYaw: 0,
+        currentPitch: 0,
+      });
+    }
   }
 
   return {
@@ -81,6 +168,8 @@ export function indexShipNodes(root: THREE.Object3D): IndexedShipNodes {
     reactorCore,
     tanks,
     radiators,
+    radiatorMaterials,
+    turrets,
     hardpoints,
   };
 }
@@ -275,7 +364,7 @@ export function createProceduralPlaceholder(blueprint: ShipBlueprint): LoadedShi
   return {
     root,
     isPlaceholder: true,
-    nodes: indexShipNodes(root),
+    nodes: indexShipNodes(root, blueprint),
   };
 }
 
@@ -296,6 +385,24 @@ function configureShipRenderState(root: THREE.Object3D, maxAnisotropy: number): 
       }
     }
   });
+}
+
+/**
+ * Clones a loaded ship model so dynamically deployed drones (e.g., Specters launched from Helios)
+ * get independent node transforms, radiator pivots, and cloned RadiatorCarbon_Mat materials
+ * while sharing GPU geometries and textures.
+ */
+export function cloneLoadedShipModel(
+  source: LoadedShipModel,
+  blueprint: ShipBlueprint
+): LoadedShipModel {
+  const clonedRoot = source.root.clone(true);
+  // Reset any radiator pivot transforms on the clone cleanly before indexing
+  return {
+    root: clonedRoot,
+    isPlaceholder: source.isPlaceholder,
+    nodes: indexShipNodes(clonedRoot, blueprint),
+  };
 }
 
 /**
@@ -339,7 +446,7 @@ export async function loadShipModel(
     return {
       root,
       isPlaceholder: false,
-      nodes: indexShipNodes(root),
+      nodes: indexShipNodes(root, blueprint),
     };
   } catch {
     const fallback = createProceduralPlaceholder(blueprint);

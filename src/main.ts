@@ -1,39 +1,64 @@
 import * as THREE from 'three';
 import './style.css';
-import { computeDeltaV, getShipBlueprint } from './data/shipSchema.ts';
+import { computeDeltaV, getShipBlueprint, SPECTER_DRONE } from './data/shipSchema.ts';
+import { CombatVfxManager } from './render/combatVfx.ts';
 import {
   relativeOffsetToCameraSpace,
   SeamlessOrbitCamera,
   toCameraRelative,
 } from './render/floatingOrigin.ts';
-import { type LoadedShipModel, loadShipModel } from './render/shipLoader.ts';
+import { ShipPropulsionVfx } from './render/propulsionVfx.ts';
 import {
+  cloneLoadedShipModel,
+  type LoadedShipModel,
+  loadShipModel,
+} from './render/shipLoader.ts';
+import { updateShipRigVisuals } from './render/shipRigController.ts';
+import { stepTacticalAi } from './sim/ai.ts';
+import {
+  deployDockedDrone,
+  fireRailgunSalvo,
+  fireTorpedoSalvo,
+  stepCombat,
+} from './sim/combat.ts';
+import {
+  abortManeuverExecution,
   computeOrbitalElements,
   createInitialSimulationState,
+  predictManeuverTrajectory,
   predictTrajectory,
+  pushTacticalLog,
+  solveInterceptBurn,
+  startManeuverExecution,
   stepSimulation,
 } from './sim/nbody.ts';
 import {
+  type AttitudeMode,
   type GravityBody,
+  type ManeuverPrediction,
   PHYSICAL_CONSTANTS,
+  type ScenarioId,
   type ShipState,
+  type SimulationState,
   type TrajectorySample,
   type Vec3,
 } from './sim/types.ts';
-
-type FocusMode = 'ship' | 'vanguard' | 'helios' | 'specter' | 'earth' | 'moon';
+import { type ManeuverDraft, TacticalHud } from './ui/tacticalHud.ts';
 
 const FIXED_STEP_REAL_SEC = 1 / 60;
 const ORBIT_SEGMENTS = 240;
 const MOON_RING_SEGMENTS = 180;
 const TIME_WARP_LEVELS = [1, 10, 50, 250, 1000, 5000] as const;
 
+const SPECTER_DOCK_FOLD_RAD = THREE.MathUtils.degToRad(76);
+const SPECTER_DOCK_OFFSET_Y = 1.85;
+const SPECTER_DOCK_OFFSET_Z = 0.5;
+
 function createStarfield(): THREE.Points {
   const starCount = 2400;
   const positions = new Float32Array(starCount * 3);
   const colors = new Float32Array(starCount * 3);
 
-  // Deterministic PRNG for consistent star backdrop
   let seed = 133742;
   const rand = () => {
     seed = (seed * 1664525 + 1013904223) >>> 0;
@@ -54,12 +79,10 @@ function createStarfield(): THREE.Points {
     const tint = rand();
     const brightness = 0.45 + rand() * 0.55;
     if (tint < 0.2) {
-      // Blue-white O/B star
       colors[idx] = 0.78 * brightness;
       colors[idx + 1] = 0.88 * brightness;
       colors[idx + 2] = 1.0 * brightness;
     } else if (tint > 0.85) {
-      // Warm K/G star
       colors[idx] = 1.0 * brightness;
       colors[idx + 1] = 0.86 * brightness;
       colors[idx + 2] = 0.72 * brightness;
@@ -96,7 +119,6 @@ function createEarthTexture(): THREE.CanvasTexture {
   canvas.height = height;
   const ctx = canvas.getContext('2d')!;
 
-  // Deep ocean base gradient
   const grad = ctx.createLinearGradient(0, 0, 0, height);
   grad.addColorStop(0, '#cbd5e1');
   grad.addColorStop(0.08, '#10294a');
@@ -106,7 +128,6 @@ function createEarthTexture(): THREE.CanvasTexture {
   ctx.fillStyle = grad;
   ctx.fillRect(0, 0, width, height);
 
-  // Stylized procedural continental masses + atmospheric wisps
   let seed = 90210;
   const rand = () => {
     seed = (seed * 1664525 + 1013904223) >>> 0;
@@ -124,7 +145,6 @@ function createEarthTexture(): THREE.CanvasTexture {
     ctx.fill();
   }
 
-  // Subtle cloud bands
   ctx.fillStyle = 'rgba(226, 232, 240, 0.12)';
   for (let i = 0; i < 90; i++) {
     const cx = rand() * width;
@@ -159,7 +179,6 @@ function createMoonTexture(): THREE.CanvasTexture {
     return seed / 4294967296;
   };
 
-  // Maria patches
   ctx.fillStyle = 'rgba(64, 69, 77, 0.55)';
   for (let i = 0; i < 28; i++) {
     const cx = rand() * width;
@@ -171,7 +190,6 @@ function createMoonTexture(): THREE.CanvasTexture {
     ctx.fill();
   }
 
-  // Craters
   for (let i = 0; i < 220; i++) {
     const cx = rand() * width;
     const cy = rand() * height;
@@ -196,17 +214,14 @@ function createMoonTexture(): THREE.CanvasTexture {
 
 function createEarthMesh(radiusM: number): THREE.Group {
   const group = new THREE.Group();
-
   const geo = new THREE.SphereGeometry(radiusM, 96, 64);
   const mat = new THREE.MeshStandardMaterial({
     map: createEarthTexture(),
     roughness: 0.78,
     metalness: 0.08,
   });
-  const sphere = new THREE.Mesh(geo, mat);
-  group.add(sphere);
+  group.add(new THREE.Mesh(geo, mat));
 
-  // Subtle Fresnel atmospheric rim shader
   const atmoGeo = new THREE.SphereGeometry(radiusM * 1.016, 64, 48);
   const atmoMat = new THREE.ShaderMaterial({
     uniforms: {
@@ -237,9 +252,7 @@ function createEarthMesh(radiusM: number): THREE.Group {
     depthWrite: false,
     side: THREE.FrontSide,
   });
-  const atmosphere = new THREE.Mesh(atmoGeo, atmoMat);
-  group.add(atmosphere);
-
+  group.add(new THREE.Mesh(atmoGeo, atmoMat));
   return group;
 }
 
@@ -253,7 +266,12 @@ function createMoonMesh(radiusM: number): THREE.Mesh {
   return new THREE.Mesh(geo, mat);
 }
 
-function createOrbitLine(segmentCount: number, startColor: THREE.Color, endColor: THREE.Color): THREE.Line {
+function createOrbitLine(
+  segmentCount: number,
+  startColor: THREE.Color,
+  endColor: THREE.Color,
+  opacity = 0.85
+): THREE.Line {
   const vertexCount = segmentCount + 1;
   const positions = new Float32Array(vertexCount * 3);
   const colors = new Float32Array(vertexCount * 3);
@@ -273,7 +291,7 @@ function createOrbitLine(segmentCount: number, startColor: THREE.Color, endColor
   const material = new THREE.LineBasicMaterial({
     vertexColors: true,
     transparent: true,
-    opacity: 0.85,
+    opacity,
     depthWrite: false,
   });
 
@@ -299,11 +317,6 @@ function formatMissionTime(totalSec: number): string {
   return `T+ ${pad(days)}d ${pad(hours)}:${pad(mins)}:${pad(secs)}`;
 }
 
-/**
- * Generates a lightweight procedural orbital IBL environment map via PMREMGenerator
- * (crisp solar specular highlight + cool blue Earthshine albedo bounce + deep space void)
- * so metallic Kapton MLI foil and dark titanium armor plates render with realistic reflections.
- */
 function createOrbitalEnvironment(
   renderer: THREE.WebGLRenderer,
   sunDir: THREE.Vector3
@@ -314,7 +327,6 @@ function createOrbitalEnvironment(
   const envScene = new THREE.Scene();
   envScene.background = new THREE.Color(0x04070e);
 
-  // Subtle deep-space + cool blue Earthshine ambient sphere
   const envDomeGeo = new THREE.SphereGeometry(20, 32, 16);
   const envDomeMat = new THREE.ShaderMaterial({
     uniforms: {
@@ -334,21 +346,13 @@ function createOrbitalEnvironment(
       varying vec3 vDir;
       void main() {
         vec3 d = normalize(vDir);
-        // Deep orbital void baseline
         vec3 col = vec3(0.025, 0.036, 0.058);
-
-        // Cool blue Earthshine hemisphere reflection
         float earthDot = clamp(dot(d, uEarthDir) * 0.65 + 0.35, 0.0, 1.0);
         col += vec3(0.14, 0.30, 0.62) * pow(earthDot, 2.2) * 0.85;
-
-        // Subtle cool-white sunlit rim bounce
         float rimDot = clamp(dot(d, normalize(vec3(0.2, 0.85, -0.5))), 0.0, 1.0);
         col += vec3(0.22, 0.28, 0.38) * pow(rimDot, 3.0) * 0.45;
-
-        // Crisp high-dynamic-range solar disc & corona for sharp metallic glints
         float sunDot = max(dot(d, uSunDir), 0.0);
         col += vec3(1.0, 0.96, 0.88) * (pow(sunDot, 160.0) * 14.0 + pow(sunDot, 18.0) * 0.9);
-
         gl_FragColor = vec4(col, 1.0);
       }
     `,
@@ -362,6 +366,35 @@ function createOrbitalEnvironment(
   envDomeMat.dispose();
   pmrem.dispose();
   return envRT.texture;
+}
+
+interface ShipVisualEntry {
+  state: ShipState;
+  blueprint: ReturnType<typeof getShipBlueprint>;
+  group: THREE.Group;
+  loaded: LoadedShipModel | null;
+  propulsionVfx: ShipPropulsionVfx | null;
+  dockedClones: THREE.Object3D[];
+  markerEl: HTMLElement;
+  markerDistEl: HTMLElement;
+}
+
+function getCameraDefaultsForBlueprint(blueprintId: string): {
+  targetDist: number;
+  shadowHalfExtent: number;
+  sunOffset: number;
+  markerFadeStart: number;
+} {
+  if (blueprintId === 'helios_carrier') {
+    return { targetDist: 360, shadowHalfExtent: 155, sunOffset: 280, markerFadeStart: 950 };
+  }
+  if (blueprintId === 'vanguard_cruiser') {
+    return { targetDist: 240, shadowHalfExtent: 96, sunOffset: 160, markerFadeStart: 650 };
+  }
+  if (blueprintId === 'specter_drone') {
+    return { targetDist: 44, shadowHalfExtent: 24, sunOffset: 80, markerFadeStart: 220 };
+  }
+  return { targetDist: 115, shadowHalfExtent: 46, sunOffset: 120, markerFadeStart: 450 };
 }
 
 async function bootstrap(): Promise<void> {
@@ -405,53 +438,55 @@ async function bootstrap(): Promise<void> {
   sunLight.shadow.mapSize.set(2048, 2048);
   sunLight.shadow.camera.near = 20;
   sunLight.shadow.camera.far = 260;
-  const shadowHalfExtent = 46;
-  sunLight.shadow.camera.left = -shadowHalfExtent;
-  sunLight.shadow.camera.right = shadowHalfExtent;
-  sunLight.shadow.camera.top = shadowHalfExtent;
-  sunLight.shadow.camera.bottom = -shadowHalfExtent;
+  sunLight.shadow.camera.left = -46;
+  sunLight.shadow.camera.right = 46;
+  sunLight.shadow.camera.top = 46;
+  sunLight.shadow.camera.bottom = -46;
   sunLight.shadow.bias = -0.0004;
   sunLight.shadow.normalBias = 0.04;
   scene.add(sunLight);
   scene.add(sunLight.target);
 
-  const hemiLight = new THREE.HemisphereLight(0x4b7bec, 0x0b101a, 0.28);
-  scene.add(hemiLight);
-
-  // Starfield centered around floating origin [0, 0, 0]
+  scene.add(new THREE.HemisphereLight(0x4b7bec, 0x0b101a, 0.28));
   scene.add(createStarfield());
 
-  // Simulation state (Earth + Moon + Kestrel-01, Vanguard-01, Helios-01 & Specter-01 in LEO formation)
-  const simState = createInitialSimulationState();
-  const earthBody = simState.bodies.find((b) => b.id === 'earth')!;
-  const moonBody = simState.bodies.find((b) => b.id === 'moon')!;
-  const kestrelShip = simState.ships.find((s) => s.id === 'kestrel-01')!;
-  const vanguardShip = simState.ships.find((s) => s.id === 'vanguard-01') ?? kestrelShip;
-  const heliosShip = simState.ships.find((s) => s.id === 'helios-01') ?? kestrelShip;
-  const specterShip = simState.ships.find((s) => s.id === 'specter-01') ?? kestrelShip;
+  // Simulation state (defaults to 'formation' per user choice, OpFor AI passive until toggled)
+  let simState: SimulationState = createInitialSimulationState('formation');
+  const getEarthBody = (): GravityBody => simState.bodies.find((b) => b.id === 'earth')!;
+  const getMoonBody = (): GravityBody => simState.bodies.find((b) => b.id === 'moon')!;
 
   // Planetary meshes
-  const earthGroup = createEarthMesh(earthBody.radiusM);
-  const moonMesh = createMoonMesh(moonBody.radiusM);
+  const earthGroup = createEarthMesh(PHYSICAL_CONSTANTS.EARTH_RADIUS_M);
+  const moonMesh = createMoonMesh(PHYSICAL_CONSTANTS.MOON_RADIUS_M);
   scene.add(earthGroup);
   scene.add(moonMesh);
 
-  // Orbit trajectory lines
+  // Orbit trajectory lines (current cyan + post-burn amber + Moon ring)
   const shipOrbitLine = createOrbitLine(
     ORBIT_SEGMENTS,
     new THREE.Color(0x38bdf8),
-    new THREE.Color(0x0c4a6e)
+    new THREE.Color(0x0c4a6e),
+    0.85
   );
   scene.add(shipOrbitLine);
+
+  const maneuverOrbitLine = createOrbitLine(
+    ORBIT_SEGMENTS,
+    new THREE.Color(0xfbbf24),
+    new THREE.Color(0xb45309),
+    0.92
+  );
+  maneuverOrbitLine.visible = false;
+  scene.add(maneuverOrbitLine);
 
   const moonOrbitRing = createOrbitLine(
     MOON_RING_SEGMENTS,
     new THREE.Color(0x475569),
-    new THREE.Color(0x475569)
+    new THREE.Color(0x475569),
+    0.75
   );
   scene.add(moonOrbitRing);
 
-  // Precompute Moon circular reference offsets around Earth
   const moonRingOffsets: Vec3[] = [];
   for (let i = 0; i <= MOON_RING_SEGMENTS; i++) {
     const angle = (i / MOON_RING_SEGMENTS) * Math.PI * 2;
@@ -462,100 +497,39 @@ async function bootstrap(): Promise<void> {
     });
   }
 
-  // Multi-vessel visual roots & async .glb loaders (with procedural placeholder fallback)
-  interface ShipVisualEntry {
-    state: ShipState;
-    blueprint: ReturnType<typeof getShipBlueprint>;
-    group: THREE.Group;
-    loaded: LoadedShipModel | null;
+  // Combat VFX layer (CW laser beams, railgun/PDC tracers, torpedoes, plasma bursts)
+  const combatVfx = new CombatVfxManager();
+  scene.add(combatVfx.root);
+
+  // Template cache for GLB assets so scenario switches & live Specter launches clone instantaneously
+  const maxAniso = renderer.capabilities.getMaxAnisotropy();
+  const templateCache = new Map<string, Promise<LoadedShipModel>>();
+  const resolvedTemplates = new Map<string, LoadedShipModel>();
+
+  function getOrLoadTemplate(blueprintId: string): Promise<LoadedShipModel> {
+    let p = templateCache.get(blueprintId);
+    if (!p) {
+      const bp = getShipBlueprint(blueprintId);
+      p = loadShipModel(bp, maxAniso).then((loaded) => {
+        resolvedTemplates.set(blueprintId, loaded);
+        return loaded;
+      });
+      templateCache.set(blueprintId, p);
+    }
+    return p;
   }
 
+  // DOM references
+  const dynamicMarkersLayer = document.getElementById('dynamic-markers-layer')!;
+  const dynamicFocusButtons = document.getElementById('dynamic-focus-buttons')!;
   const shipNameEl = document.getElementById('telem-ship-name')!;
   const shipClassEl = document.getElementById('telem-ship-class')!;
   const modelBadgeEl = document.getElementById('telem-model-badge')!;
   const hardpointsEl = document.getElementById('telem-hardpoints')!;
-
-  const shipEntries = new Map<string, ShipVisualEntry>();
-  const maxAniso = renderer.capabilities.getMaxAnisotropy();
-  let dockedSpectersMounted = false;
-
-  const SPECTER_DOCK_FOLD_RAD = THREE.MathUtils.degToRad(76);
-  const SPECTER_DOCK_OFFSET_Y = 1.85;
-  const SPECTER_DOCK_OFFSET_Z = 0.5;
-
-  function tryMountDockedSpecters(): void {
-    if (dockedSpectersMounted) return;
-    const heliosEntry = shipEntries.get(heliosShip.id);
-    const specterEntry = shipEntries.get(specterShip.id);
-    if (!heliosEntry?.loaded || !specterEntry?.loaded) return;
-    if (heliosEntry.loaded.isPlaceholder || specterEntry.loaded.isPlaceholder) return;
-
-    dockedSpectersMounted = true;
-    for (let i = 1; i <= 8; i++) {
-      const dockId = `hp_dock_0${i}`;
-      const dockNode = heliosEntry.loaded.nodes.hardpoints.get(dockId);
-      if (!dockNode) continue;
-
-      const droneClone = specterEntry.loaded.root.clone(true);
-      droneClone.name = `docked_specter_0${i}`;
-      // Flip Specter dorsal docking collar (+Y) onto Helios radial gantry (+Y) while keeping -Z forward
-      droneClone.rotation.set(0, 0, Math.PI);
-      droneClone.position.set(0, SPECTER_DOCK_OFFSET_Y, SPECTER_DOCK_OFFSET_Z);
-
-      const portPivot = droneClone.getObjectByName('radiator_port_pivot');
-      if (portPivot) portPivot.rotation.y = SPECTER_DOCK_FOLD_RAD;
-      const stbdPivot = droneClone.getObjectByName('radiator_stbd_pivot');
-      if (stbdPivot) stbdPivot.rotation.y = -SPECTER_DOCK_FOLD_RAD;
-
-      dockNode.add(droneClone);
-    }
-  }
-
-  function getActiveEntry(): ShipVisualEntry {
-    return shipEntries.get(simState.activeShipId) ?? shipEntries.get(kestrelShip.id)!;
-  }
-
-  function syncActiveShipHeader(): void {
-    const entry = getActiveEntry();
-    shipNameEl.textContent = entry.state.name.toUpperCase();
-    shipClassEl.textContent = entry.blueprint.hullClass;
-    if (entry.loaded) {
-      modelBadgeEl.textContent = entry.loaded.isPlaceholder ? 'PROCEDURAL FALLBACK' : 'GLB LOADED';
-      hardpointsEl.textContent = `${entry.loaded.nodes.hardpoints.size} INDEXED`;
-    } else {
-      modelBadgeEl.textContent = 'LOADING';
-      hardpointsEl.textContent = `${entry.blueprint.hardpoints.length} SPEC`;
-    }
-  }
-
-  for (const shipState of simState.ships) {
-    const blueprint = getShipBlueprint(shipState.blueprintId);
-    const group = new THREE.Group();
-    scene.add(group);
-    const entry: ShipVisualEntry = { state: shipState, blueprint, group, loaded: null };
-    shipEntries.set(shipState.id, entry);
-
-    loadShipModel(blueprint, maxAniso).then((loaded) => {
-      entry.loaded = loaded;
-      group.add(loaded.root);
-      if (simState.activeShipId === shipState.id) {
-        syncActiveShipHeader();
-      }
-      tryMountDockedSpecters();
-    });
-  }
-
-  // Focus & UI wiring
-  let focusMode: FocusMode = 'ship';
-  const focusButtons = Array.from(
-    document.querySelectorAll<HTMLButtonElement>('[data-focus]')
-  );
-  const warpButtons = Array.from(
-    document.querySelectorAll<HTMLButtonElement>('[data-warp]')
-  );
   const pauseButton = document.getElementById('btn-pause') as HTMLButtonElement;
   const pauseLabel = document.getElementById('pause-label')!;
   const simClockEl = document.getElementById('sim-clock')!;
+  const warpButtons = Array.from(document.querySelectorAll<HTMLButtonElement>('[data-warp]'));
 
   const telemPropEl = document.getElementById('telem-propellant')!;
   const telemDeltaVEl = document.getElementById('telem-deltav')!;
@@ -571,14 +545,18 @@ async function bootstrap(): Promise<void> {
 
   const markerEarthEl = document.getElementById('marker-earth')!;
   const markerMoonEl = document.getElementById('marker-moon')!;
-  const markerShipEl = document.getElementById('marker-ship')!;
-  const markerShipDistEl = document.getElementById('marker-ship-dist')!;
-  const markerVanguardEl = document.getElementById('marker-vanguard')!;
-  const markerVanguardDistEl = document.getElementById('marker-vanguard-dist')!;
-  const markerHeliosEl = document.getElementById('marker-helios')!;
-  const markerHeliosDistEl = document.getElementById('marker-helios-dist')!;
-  const markerSpecterEl = document.getElementById('marker-specter')!;
-  const markerSpecterDistEl = document.getElementById('marker-specter-dist')!;
+  const markerCaEl = document.getElementById('marker-ca')!;
+  const markerCaDistEl = document.getElementById('marker-ca-dist')!;
+
+  // Multi-vessel visual entries (keyed by ShipState.id)
+  const shipEntries = new Map<string, ShipVisualEntry>();
+  let focusTarget: string = simState.activeShipId; // ShipState.id | 'earth' | 'moon'
+  let sceneEpoch = 0;
+
+  // Trajectory & Maneuver prediction caches
+  let cachedTrajectory: TrajectorySample[] = [];
+  let cachedManeuverPred: ManeuverPrediction | null = null;
+  let lastPredictedSimTime = -Infinity;
 
   function updateShadowExtent(halfExtent: number): void {
     if (Math.abs(sunLight.shadow.camera.right - halfExtent) < 0.5) return;
@@ -590,41 +568,212 @@ async function bootstrap(): Promise<void> {
     sunLight.shadow.camera.updateProjectionMatrix();
   }
 
-  function setFocusMode(mode: FocusMode): void {
-    focusMode = mode;
-    for (const btn of focusButtons) {
-      btn.classList.toggle('is-active', btn.dataset.focus === mode);
+  function getActiveEntry(): ShipVisualEntry {
+    return (
+      shipEntries.get(simState.activeShipId) ??
+      shipEntries.values().next().value!
+    );
+  }
+
+  function syncActiveShipHeader(): void {
+    const entry = getActiveEntry();
+    if (!entry) return;
+    shipNameEl.textContent = entry.state.name.toUpperCase();
+    shipClassEl.textContent = entry.blueprint.hullClass;
+    if (entry.loaded) {
+      modelBadgeEl.textContent = entry.loaded.isPlaceholder ? 'PROCEDURAL FALLBACK' : 'GLB LOADED';
+      hardpointsEl.textContent = `${entry.loaded.nodes.hardpoints.size} INDEXED`;
+    } else {
+      modelBadgeEl.textContent = 'LOADING';
+      hardpointsEl.textContent = `${entry.blueprint.hardpoints.length} SPEC`;
+    }
+  }
+
+  function syncFocusButtonHighlight(): void {
+    const allFocusBtns = document.querySelectorAll<HTMLButtonElement>('[data-focus]');
+    for (const btn of allFocusBtns) {
+      btn.classList.toggle('is-active', btn.dataset.focus === focusTarget);
+    }
+  }
+
+  function tryMountDockedSpectersOnCarrier(entry: ShipVisualEntry): void {
+    if (!entry.loaded || entry.loaded.isPlaceholder || entry.state.dockedBays.length === 0) return;
+    if (entry.dockedClones.length > 0) return;
+    const specterTpl = resolvedTemplates.get(SPECTER_DRONE.id);
+    if (!specterTpl || specterTpl.isPlaceholder) return;
+
+    for (let i = 0; i < entry.state.dockedBays.length; i++) {
+      const dockId = `hp_dock_0${i + 1}`;
+      const dockNode = entry.loaded.nodes.hardpoints.get(dockId);
+      if (!dockNode) continue;
+
+      const cloned = cloneLoadedShipModel(specterTpl, SPECTER_DRONE);
+      const droneRoot = cloned.root;
+      droneRoot.name = `docked_specter_0${i + 1}`;
+      droneRoot.rotation.set(0, 0, Math.PI);
+      droneRoot.position.set(0, SPECTER_DOCK_OFFSET_Y, SPECTER_DOCK_OFFSET_Z);
+
+      const portPivot = cloned.nodes.radiators.get('radiator_port')?.pivot;
+      if (portPivot) portPivot.rotation.y = SPECTER_DOCK_FOLD_RAD;
+      const stbdPivot = cloned.nodes.radiators.get('radiator_stbd')?.pivot;
+      if (stbdPivot) stbdPivot.rotation.y = -SPECTER_DOCK_FOLD_RAD;
+
+      droneRoot.visible = entry.state.dockedBays[i];
+      dockNode.add(droneRoot);
+      entry.dockedClones[i] = droneRoot;
+    }
+  }
+
+  function createShipMarkerEl(shipState: ShipState): { markerEl: HTMLElement; markerDistEl: HTMLElement } {
+    const markerEl = document.createElement('div');
+    markerEl.className = `orbital-marker orbital-marker--ship${shipState.faction === 'red' ? ' orbital-marker--hostile' : ''}`;
+    markerEl.dataset.shipId = shipState.id;
+
+    const reticle = document.createElement('span');
+    reticle.className = 'marker-reticle';
+    const label = document.createElement('span');
+    label.className = 'marker-label';
+    const nameSpan = document.createElement('span');
+    nameSpan.className = 'marker-name';
+    nameSpan.textContent = shipState.name.toUpperCase();
+    const distSpan = document.createElement('span');
+    distSpan.className = 'marker-dist';
+
+    label.append(nameSpan, distSpan);
+    markerEl.append(reticle, label);
+    dynamicMarkersLayer.appendChild(markerEl);
+    return { markerEl, markerDistEl: distSpan };
+  }
+
+  function registerShipVisual(shipState: ShipState, addDynamicFocusBtn = false): ShipVisualEntry {
+    const blueprint = getShipBlueprint(shipState.blueprintId);
+    const group = new THREE.Group();
+    scene.add(group);
+    const { markerEl, markerDistEl } = createShipMarkerEl(shipState);
+    const entry: ShipVisualEntry = {
+      state: shipState,
+      blueprint,
+      group,
+      loaded: null,
+      propulsionVfx: null,
+      dockedClones: [],
+      markerEl,
+      markerDistEl,
+    };
+    shipEntries.set(shipState.id, entry);
+
+    if (addDynamicFocusBtn) {
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = 'hud-btn hud-btn--xs';
+      btn.dataset.focus = shipState.id;
+      btn.textContent = shipState.name.toUpperCase();
+      btn.addEventListener('click', () => setFocusTarget(shipState.id));
+      dynamicFocusButtons.appendChild(btn);
     }
 
-    if (mode === 'ship') {
-      simState.activeShipId = kestrelShip.id;
-      syncActiveShipHeader();
-      refreshTrajectory();
-      updateShadowExtent(46);
-      orbitCam.setTargetDistance(115);
-    } else if (mode === 'vanguard') {
-      simState.activeShipId = vanguardShip.id;
-      syncActiveShipHeader();
-      refreshTrajectory();
-      updateShadowExtent(96);
-      orbitCam.setTargetDistance(240);
-    } else if (mode === 'helios') {
-      simState.activeShipId = heliosShip.id;
-      syncActiveShipHeader();
-      refreshTrajectory();
-      updateShadowExtent(155);
-      orbitCam.setTargetDistance(360);
-    } else if (mode === 'specter') {
-      simState.activeShipId = specterShip.id;
-      syncActiveShipHeader();
-      refreshTrajectory();
-      updateShadowExtent(24);
-      orbitCam.setTargetDistance(42);
-    } else if (mode === 'earth') {
-      orbitCam.setTargetDistance(earthBody.radiusM * 3.2);
-    } else {
-      orbitCam.setTargetDistance(moonBody.radiusM * 4.5);
+    const myEpoch = sceneEpoch;
+    getOrLoadTemplate(blueprint.id).then((template) => {
+      if (myEpoch !== sceneEpoch || !shipEntries.has(shipState.id)) return;
+      const cloned = cloneLoadedShipModel(template, blueprint);
+      entry.loaded = cloned;
+      entry.propulsionVfx = new ShipPropulsionVfx(cloned, blueprint);
+      group.add(cloned.root);
+      updateShipRigVisuals(cloned, entry.state, blueprint, 0.016);
+
+      if (simState.activeShipId === shipState.id) {
+        syncActiveShipHeader();
+      }
+
+      // Mount docked Specters on any carrier once both Helios & Specter templates exist
+      for (const e of shipEntries.values()) {
+        tryMountDockedSpectersOnCarrier(e);
+      }
+    });
+
+    return entry;
+  }
+
+  function clearAllShipVisuals(): void {
+    sceneEpoch++;
+    for (const entry of shipEntries.values()) {
+      entry.propulsionVfx?.dispose();
+      entry.group.removeFromParent();
+      entry.markerEl.remove();
     }
+    shipEntries.clear();
+    dynamicFocusButtons.innerHTML = '';
+  }
+
+  function refreshTrajectory(): void {
+    const refBody = simState.bodies.find((b) => b.id === simState.referenceBodyId) ?? getEarthBody();
+    const active = getActiveEntry()?.state;
+    if (!active) return;
+
+    const elements = computeOrbitalElements(active, refBody);
+    const durationSec = elements.periodSec ? elements.periodSec * 1.05 : 7200;
+
+    cachedTrajectory = predictTrajectory(simState, active.id, {
+      durationSec,
+      steps: ORBIT_SEGMENTS,
+      referenceBodyId: refBody.id,
+    });
+    lastPredictedSimTime = simState.simTimeSec;
+
+    refreshManeuverPrediction(durationSec, refBody.id);
+  }
+
+  function refreshManeuverPrediction(durationOverrideSec?: number, refBodyId?: string): void {
+    const active = getActiveEntry()?.state;
+    if (!active) {
+      cachedManeuverPred = null;
+      return;
+    }
+
+    const d = tacticalHud.draft;
+    const totalDv = Math.hypot(d.progradeMps, d.normalMps, d.radialMps);
+    if (totalDv < 0.25) {
+      cachedManeuverPred = null;
+      maneuverOrbitLine.visible = false;
+      return;
+    }
+
+    const refBody =
+      simState.bodies.find((b) => b.id === (refBodyId ?? simState.referenceBodyId)) ?? getEarthBody();
+    const durationSec =
+      durationOverrideSec ??
+      (computeOrbitalElements(active, refBody).periodSec ?? 5800) * 0.6;
+
+    cachedManeuverPred = predictManeuverTrajectory(simState, active.id, d, {
+      durationSec: Math.min(durationSec, 3600),
+      steps: ORBIT_SEGMENTS,
+      referenceBodyId: refBody.id,
+      targetShipId: active.targetShipId,
+    });
+    maneuverOrbitLine.visible = Boolean(cachedManeuverPred && cachedManeuverPred.samples.length > 1);
+  }
+
+  function setFocusTarget(target: string): void {
+    focusTarget = target;
+    syncFocusButtonHighlight();
+
+    if (target === 'earth') {
+      orbitCam.setTargetDistance(getEarthBody().radiusM * 3.2);
+      return;
+    }
+    if (target === 'moon') {
+      orbitCam.setTargetDistance(getMoonBody().radiusM * 4.5);
+      return;
+    }
+
+    const entry = shipEntries.get(target);
+    if (!entry) return;
+    simState.activeShipId = entry.state.id;
+    syncActiveShipHeader();
+    refreshTrajectory();
+    const camDef = getCameraDefaultsForBlueprint(entry.blueprint.id);
+    updateShadowExtent(camDef.shadowHalfExtent);
+    orbitCam.setTargetDistance(camDef.targetDist);
   }
 
   function setTimeWarp(warp: number): void {
@@ -641,41 +790,222 @@ async function bootstrap(): Promise<void> {
     pauseLabel.textContent = simState.paused ? 'PAUSED' : 'RUNNING';
   }
 
-  for (const btn of focusButtons) {
-    btn.addEventListener('click', () => {
-      const mode = btn.dataset.focus as FocusMode;
-      if (mode) setFocusMode(mode);
-    });
+  function loadScenario(scenario: ScenarioId): void {
+    clearAllShipVisuals();
+    simState = createInitialSimulationState(scenario);
+    tacticalHud.setScenarioActive(scenario);
+    tacticalHud.clearManeuverDraft();
+    setTimeWarp(1);
+
+    if (simState.paused) togglePause();
+
+    for (const shipState of simState.ships) {
+      registerShipVisual(shipState, false);
+    }
+    // Pre-fetch Specter template immediately so Helios's 8 docked drones mount right away
+    getOrLoadTemplate(SPECTER_DRONE.id);
+
+    setFocusTarget(scenario === 'duel' ? 'helios-01' : 'kestrel-01');
   }
 
+  function handleDeployDrone(deployAll: boolean): void {
+    const active = getActiveEntry().state;
+    if (active.dockedBays.length === 0) return;
+
+    const count = deployAll ? active.dockedBays.filter(Boolean).length : 1;
+    let lastSpawned: ShipState | null = null;
+    for (let i = 0; i < count; i++) {
+      const res = deployDockedDrone(simState, active.id);
+      if (!res) break;
+      registerShipVisual(res.ship, true);
+      lastSpawned = res.ship;
+    }
+    if (lastSpawned && !deployAll) {
+      syncFocusButtonHighlight();
+    }
+  }
+
+  function handleCycleTarget(): void {
+    const active = getActiveEntry().state;
+    const candidates = simState.ships.filter((s) => s.id !== active.id && !s.destroyed);
+    if (candidates.length === 0) {
+      active.targetShipId = null;
+      return;
+    }
+    const idx = candidates.findIndex((s) => s.id === active.targetShipId);
+    const next = candidates[(idx + 1) % candidates.length];
+    active.targetShipId = next.id;
+    pushTacticalLog(simState, 'system', `${active.name.toUpperCase()} TARGET LOCK -> ${next.name.toUpperCase()}`);
+    refreshManeuverPrediction();
+  }
+
+  const tacticalHud: TacticalHud = new TacticalHud({
+    onSwitchScenario: (scenario) => loadScenario(scenario),
+    onToggleRadiators: () => {
+      const active = getActiveEntry().state;
+      active.radiatorTarget = active.radiatorTarget > 0.5 ? 0 : 1;
+      pushTacticalLog(
+        simState,
+        'system',
+        `${active.name.toUpperCase()} RADIATORS -> ${active.radiatorTarget > 0.5 ? 'DEPLOYING' : 'RETRACTING'}`
+      );
+    },
+    onSetManualThrottle: (val) => {
+      const active = getActiveEntry().state;
+      if (active.maneuver?.executing) {
+        abortManeuverExecution(simState, active.id);
+      }
+      active.manualThrottle = THREE.MathUtils.clamp(val, 0, 1);
+    },
+    onDeployDrone: (all) => handleDeployDrone(all),
+    onSetAttitude: (mode: AttitudeMode) => {
+      const active = getActiveEntry().state;
+      active.attitudeMode = mode;
+    },
+    onManeuverDraftChange: (_draft: ManeuverDraft) => {
+      refreshManeuverPrediction();
+      tacticalHud.update(simState, getActiveEntry().state, cachedManeuverPred);
+    },
+    onPlotIntercept: (): ManeuverDraft | null => {
+      const active = getActiveEntry().state;
+      const targetId =
+        active.targetShipId ??
+        simState.ships.find((s) => s.id !== active.id && s.faction !== active.faction && !s.destroyed)?.id ??
+        simState.ships.find((s) => s.id !== active.id && !s.destroyed)?.id;
+      if (!targetId) return null;
+      active.targetShipId = targetId;
+      const solved = solveInterceptBurn(simState, active.id, targetId, tacticalHud.draft.leadTimeSec, 180);
+      if (!solved) return null;
+      pushTacticalLog(
+        simState,
+        'maneuver',
+        `INTERCEPT SOLUTION COMPUTED FOR ${targetId.toUpperCase()}`
+      );
+      return {
+        progradeMps: solved.progradeMps,
+        normalMps: solved.normalMps,
+        radialMps: solved.radialMps,
+        leadTimeSec: tacticalHud.draft.leadTimeSec,
+      };
+    },
+    onExecuteOrAbortBurn: (draft) => {
+      const active = getActiveEntry().state;
+      if (active.maneuver?.executing) {
+        abortManeuverExecution(simState, active.id);
+        return;
+      }
+      if (simState.timeWarp > 10) setTimeWarp(10);
+      startManeuverExecution(
+        simState,
+        active.id,
+        draft.progradeMps,
+        draft.normalMps,
+        draft.radialMps,
+        draft.leadTimeSec
+      );
+      refreshManeuverPrediction();
+    },
+    onSelectTarget: (targetId) => {
+      const active = getActiveEntry().state;
+      active.targetShipId = targetId;
+      refreshManeuverPrediction();
+    },
+    onCycleTarget: () => handleCycleTarget(),
+    onFireRailgun: () => {
+      fireRailgunSalvo(simState, getActiveEntry().state.id);
+    },
+    onToggleLasers: () => {
+      const active = getActiveEntry().state;
+      active.laserFireActive = !active.laserFireActive;
+      pushTacticalLog(
+        simState,
+        'weapon',
+        `${active.name.toUpperCase()} COMBAT LASERS ${active.laserFireActive ? 'ENGAGED' : 'STANDBY'}`
+      );
+    },
+    onFireTorpedo: () => {
+      fireTorpedoSalvo(simState, getActiveEntry().state.id, 1);
+    },
+    onSetAutoPd: (enabled) => {
+      getActiveEntry().state.autoPdEnabled = enabled;
+    },
+    onSetOpforAi: (enabled) => {
+      simState.opforAiEnabled = enabled;
+      pushTacticalLog(
+        simState,
+        'system',
+        `OPFOR TACTICAL AI -> ${enabled ? 'ENGAGED (HOSTILE)' : 'PASSIVE'}`
+      );
+    },
+  });
+
+  // Static focus & time controls wiring
+  for (const btn of document.querySelectorAll<HTMLButtonElement>('#focus-buttons-group > [data-focus]')) {
+    btn.addEventListener('click', () => {
+      const target = btn.dataset.focus;
+      if (target) setFocusTarget(target);
+    });
+  }
   for (const btn of warpButtons) {
     btn.addEventListener('click', () => {
       const warp = Number(btn.dataset.warp);
       if (Number.isFinite(warp)) setTimeWarp(warp);
     });
   }
-
   pauseButton.addEventListener('click', togglePause);
 
   window.addEventListener('keydown', (e) => {
-    if (e.target instanceof HTMLInputElement || e.target instanceof HTMLTextAreaElement) {
+    if (
+      e.target instanceof HTMLInputElement ||
+      e.target instanceof HTMLTextAreaElement ||
+      e.target instanceof HTMLSelectElement
+    ) {
       return;
     }
+    const key = e.key.toLowerCase();
     if (e.code === 'Space') {
       e.preventDefault();
       togglePause();
     } else if (e.key === '1') {
-      setFocusMode('ship');
+      setFocusTarget('kestrel-01');
     } else if (e.key === '2') {
-      setFocusMode('earth');
+      setFocusTarget('earth');
     } else if (e.key === '3') {
-      setFocusMode('moon');
+      setFocusTarget('moon');
     } else if (e.key === '4') {
-      setFocusMode('vanguard');
+      setFocusTarget('vanguard-01');
     } else if (e.key === '5') {
-      setFocusMode('helios');
+      setFocusTarget('helios-01');
     } else if (e.key === '6') {
-      setFocusMode('specter');
+      setFocusTarget('specter-01');
+    } else if (key === 'r') {
+      const active = getActiveEntry().state;
+      active.radiatorTarget = active.radiatorTarget > 0.5 ? 0 : 1;
+    } else if (key === 'l') {
+      handleDeployDrone(false);
+    } else if (key === 'f') {
+      fireRailgunSalvo(simState, getActiveEntry().state.id);
+    } else if (key === 'g') {
+      const active = getActiveEntry().state;
+      active.laserFireActive = !active.laserFireActive;
+    } else if (key === 't') {
+      fireTorpedoSalvo(simState, getActiveEntry().state.id, 1);
+    } else if (key === 'b') {
+      const active = getActiveEntry().state;
+      if (active.maneuver?.executing) {
+        abortManeuverExecution(simState, active.id);
+      } else {
+        if (simState.timeWarp > 10) setTimeWarp(10);
+        const d = tacticalHud.draft;
+        startManeuverExecution(simState, active.id, d.progradeMps, d.normalMps, d.radialMps, d.leadTimeSec);
+      }
+    } else if (key === 'x') {
+      const active = getActiveEntry().state;
+      if (active.maneuver?.executing) abortManeuverExecution(simState, active.id);
+      active.manualThrottle = 0;
+    } else if (e.key === 'Tab') {
+      e.preventDefault();
+      handleCycleTarget();
     } else if (e.key === '[' || e.key === '-') {
       const idx = TIME_WARP_LEVELS.indexOf(simState.timeWarp as (typeof TIME_WARP_LEVELS)[number]);
       if (idx > 0) setTimeWarp(TIME_WARP_LEVELS[idx - 1]);
@@ -694,24 +1024,11 @@ async function bootstrap(): Promise<void> {
     orbitCam.setAspect(w / h);
   });
 
-  // Trajectory prediction cache
-  let cachedTrajectory: TrajectorySample[] = [];
-  let lastPredictedSimTime = -Infinity;
-
-  function refreshTrajectory(): void {
-    const refBody = simState.bodies.find((b) => b.id === simState.referenceBodyId) ?? earthBody;
-    const active = getActiveEntry().state;
-    const elements = computeOrbitalElements(active, refBody);
-    const durationSec = elements.periodSec ? elements.periodSec * 1.05 : 7200;
-
-    cachedTrajectory = predictTrajectory(simState, active.id, {
-      durationSec,
-      steps: ORBIT_SEGMENTS,
-      referenceBodyId: refBody.id,
-    });
-    lastPredictedSimTime = simState.simTimeSec;
+  // Boot initial scenario ('formation')
+  for (const shipState of simState.ships) {
+    registerShipVisual(shipState, false);
   }
-
+  getOrLoadTemplate(SPECTER_DRONE.id);
   refreshTrajectory();
 
   const tmpVec = new THREE.Vector3();
@@ -748,7 +1065,6 @@ async function bootstrap(): Promise<void> {
       return dist;
     }
 
-    // Project at a safe intermediate distance strictly inside [camera.near, camera.far]
     const safeRange = Math.max(orbitCam.camera.near * 10, 100);
     projVec.set(nx * safeRange, ny * safeRange, nz * safeRange).project(orbitCam.camera);
 
@@ -796,41 +1112,50 @@ async function bootstrap(): Promise<void> {
   let accumulator = 0;
   let lastFrameMs = performance.now();
   let lastHudUpdateMs = 0;
+  let lastPredictRealMs = 0;
+  let realElapsedSec = 0;
 
   function animate(nowMs: number): void {
     requestAnimationFrame(animate);
 
     const realDt = Math.min((nowMs - lastFrameMs) / 1000, 0.1);
     lastFrameMs = nowMs;
+    realElapsedSec += realDt;
 
     if (!simState.paused) {
       accumulator += realDt;
       while (accumulator >= FIXED_STEP_REAL_SEC) {
-        stepSimulation(simState, FIXED_STEP_REAL_SEC * simState.timeWarp);
+        const simDt = FIXED_STEP_REAL_SEC * simState.timeWarp;
+        stepTacticalAi(simState, simDt);
+        stepSimulation(simState, simDt, {
+          onSubstep: (s, dt) => stepCombat(s, dt),
+        });
         accumulator -= FIXED_STEP_REAL_SEC;
       }
     }
 
-    // Recompute N-body predicted trajectory periodically as simulation progresses
-    if (Math.abs(simState.simTimeSec - lastPredictedSimTime) > 15) {
+    const activeEntry = getActiveEntry();
+    const earthBody = getEarthBody();
+    const moonBody = getMoonBody();
+
+    // Refresh N-body trajectory prediction periodically (rate-limited in real wall-clock ms for 60 FPS at high warp)
+    const predictInterval = activeEntry.state.throttle > 0.01 ? 1.5 : 15;
+    if (
+      Math.abs(simState.simTimeSec - lastPredictedSimTime) > predictInterval &&
+      nowMs - lastPredictRealMs >= 550
+    ) {
       refreshTrajectory();
+      lastPredictRealMs = nowMs;
     }
 
-    const activeEntry = getActiveEntry();
-
     // Update focus target in float64 world space
-    if (focusMode === 'ship') {
-      orbitCam.setTargetPosition(kestrelShip.position);
-    } else if (focusMode === 'vanguard') {
-      orbitCam.setTargetPosition(vanguardShip.position);
-    } else if (focusMode === 'helios') {
-      orbitCam.setTargetPosition(heliosShip.position);
-    } else if (focusMode === 'specter') {
-      orbitCam.setTargetPosition(specterShip.position);
-    } else if (focusMode === 'earth') {
+    if (focusTarget === 'earth') {
       orbitCam.setTargetPosition(earthBody.position);
-    } else {
+    } else if (focusTarget === 'moon') {
       orbitCam.setTargetPosition(moonBody.position);
+    } else {
+      const focusedEntry = shipEntries.get(focusTarget) ?? activeEntry;
+      orbitCam.setTargetPosition(focusedEntry.state.position);
     }
     orbitCam.update(realDt);
 
@@ -843,8 +1168,9 @@ async function bootstrap(): Promise<void> {
     toCameraRelative(moonBody.position, camWorld, moonMesh.position);
     moonMesh.rotation.y = simState.simTimeSec * ((Math.PI * 2) / 2_360_591);
 
-    // Position all vessels relative to floating origin
+    // Update all ships: floating-origin pose, 3D rigs (radiators, blackbody glow, turrets), plumes & docked bays
     for (const entry of shipEntries.values()) {
+      entry.group.visible = !entry.state.destroyed;
       toCameraRelative(entry.state.position, camWorld, entry.group.position);
       entry.group.quaternion.set(
         entry.state.orientation.x,
@@ -852,17 +1178,30 @@ async function bootstrap(): Promise<void> {
         entry.state.orientation.z,
         entry.state.orientation.w
       );
+
+      if (entry.loaded) {
+        updateShipRigVisuals(entry.loaded, entry.state, entry.blueprint, realDt);
+        entry.propulsionVfx?.update(entry.state, realElapsedSec);
+
+        // Keep carrier docked-Specter visual clones synced 1:1 with `dockedBays`
+        if (entry.dockedClones.length > 0) {
+          for (let bi = 0; bi < entry.dockedClones.length; bi++) {
+            const cloneObj = entry.dockedClones[bi];
+            if (cloneObj) cloneObj.visible = Boolean(entry.state.dockedBays[bi]);
+          }
+        }
+      }
     }
 
-    // Keep tight high-resolution self-shadow frustum locked on the focused warship at close range
+    // Update combat VFX (CW laser beams, railgun/PDC streaks, torpedoes, plasma bursts)
+    combatVfx.update(simState, camWorld, realElapsedSec);
+
+    // Tight high-resolution self-shadow frustum locked on the focused warship at close range
     const shipCamRange = activeEntry.group.position.length();
     const shadowsNearShip = shipCamRange < 3500;
     sunLight.castShadow = shadowsNearShip;
     if (shadowsNearShip) {
-      let sunOffset = 120;
-      if (activeEntry.state.id === heliosShip.id) sunOffset = 280;
-      else if (activeEntry.state.id === vanguardShip.id) sunOffset = 160;
-      else if (activeEntry.state.id === specterShip.id) sunOffset = 80;
+      const sunOffset = getCameraDefaultsForBlueprint(activeEntry.blueprint.id).sunOffset;
       sunLight.target.position.copy(activeEntry.group.position);
       sunLight.position.copy(activeEntry.group.position).addScaledVector(sunDir, sunOffset);
       sunLight.target.updateMatrixWorld();
@@ -872,7 +1211,7 @@ async function bootstrap(): Promise<void> {
       sunLight.target.updateMatrixWorld();
     }
 
-    // Update ship orbit trajectory line vertices in float64 -> camera-relative float32
+    // Update current cyan ship orbit trajectory line
     const refBody = simState.bodies.find((b) => b.id === simState.referenceBodyId) ?? earthBody;
     const shipOrbitAttr = shipOrbitLine.geometry.getAttribute('position') as THREE.BufferAttribute;
     const shipPosArr = shipOrbitAttr.array as Float32Array;
@@ -890,6 +1229,28 @@ async function bootstrap(): Promise<void> {
     }
     shipOrbitAttr.needsUpdate = true;
 
+    // Update amber post-burn predicted trajectory line
+    if (cachedManeuverPred && cachedManeuverPred.samples.length > 1) {
+      maneuverOrbitLine.visible = true;
+      const manAttr = maneuverOrbitLine.geometry.getAttribute('position') as THREE.BufferAttribute;
+      const manArr = manAttr.array as Float32Array;
+      const manCount = Math.min(cachedManeuverPred.samples.length, ORBIT_SEGMENTS + 1);
+      for (let i = 0; i < manCount; i++) {
+        relativeOffsetToCameraSpace(
+          refBody.position,
+          cachedManeuverPred.samples[i].relativePosition,
+          camWorld,
+          tmpVec
+        );
+        manArr[i * 3] = tmpVec.x;
+        manArr[i * 3 + 1] = tmpVec.y;
+        manArr[i * 3 + 2] = tmpVec.z;
+      }
+      manAttr.needsUpdate = true;
+    } else {
+      maneuverOrbitLine.visible = false;
+    }
+
     // Update Moon orbital reference ring centered on Earth
     const moonRingAttr = moonOrbitRing.geometry.getAttribute('position') as THREE.BufferAttribute;
     const moonRingArr = moonRingAttr.array as Float32Array;
@@ -904,70 +1265,72 @@ async function bootstrap(): Promise<void> {
 
     renderer.render(scene, orbitCam.camera);
 
-    // Update screen-space markers
+    // Update screen-space markers for all vessels + Closest Approach + Earth/Moon
     const vw = window.innerWidth;
     const vh = window.innerHeight;
-    const kestrelDist = updateMarkerElement(
-      markerShipEl,
-      kestrelShip.position,
-      camWorld,
-      vw,
-      vh,
-      focusMode === 'ship' ? THREE.MathUtils.clamp((orbitCam.distanceM - 450) / 800, 0, 1) : 0.85
-    );
-    markerShipDistEl.textContent = formatDistance(kestrelDist);
+    const lockedTargetId = activeEntry.state.targetShipId;
 
-    const vanguardDist = updateMarkerElement(
-      markerVanguardEl,
-      vanguardShip.position,
-      camWorld,
-      vw,
-      vh,
-      focusMode === 'vanguard' ? THREE.MathUtils.clamp((orbitCam.distanceM - 650) / 900, 0, 1) : 0.85
-    );
-    markerVanguardDistEl.textContent = formatDistance(vanguardDist);
+    for (const entry of shipEntries.values()) {
+      if (entry.state.destroyed) {
+        entry.markerEl.style.opacity = '0';
+        continue;
+      }
+      const isFocused = focusTarget === entry.state.id;
+      const isTarget = entry.state.id === lockedTargetId;
+      entry.markerEl.classList.toggle('orbital-marker--target', isTarget);
+      const fadeStart = getCameraDefaultsForBlueprint(entry.blueprint.id).markerFadeStart;
+      const opacity = isFocused
+        ? THREE.MathUtils.clamp((orbitCam.distanceM - fadeStart) / 800, 0, 1)
+        : isTarget
+          ? 0.98
+          : 0.85;
+      const dist = updateMarkerElement(
+        entry.markerEl,
+        entry.state.position,
+        camWorld,
+        vw,
+        vh,
+        opacity
+      );
+      entry.markerDistEl.textContent = formatDistance(dist);
+    }
 
-    const heliosDist = updateMarkerElement(
-      markerHeliosEl,
-      heliosShip.position,
-      camWorld,
-      vw,
-      vh,
-      focusMode === 'helios' ? THREE.MathUtils.clamp((orbitCam.distanceM - 950) / 1200, 0, 1) : 0.85
-    );
-    markerHeliosDistEl.textContent = formatDistance(heliosDist);
-
-    const specterDist = updateMarkerElement(
-      markerSpecterEl,
-      specterShip.position,
-      camWorld,
-      vw,
-      vh,
-      focusMode === 'specter' ? THREE.MathUtils.clamp((orbitCam.distanceM - 220) / 500, 0, 1) : 0.85
-    );
-    markerSpecterDistEl.textContent = formatDistance(specterDist);
+    if (cachedManeuverPred?.closestApproach) {
+      const ca = cachedManeuverPred.closestApproach;
+      const caWorld: Vec3 = {
+        x: refBody.position.x + ca.shipRelativePos.x,
+        y: refBody.position.y + ca.shipRelativePos.y,
+        z: refBody.position.z + ca.shipRelativePos.z,
+      };
+      updateMarkerElement(markerCaEl, caWorld, camWorld, vw, vh, 0.92);
+      markerCaDistEl.textContent = `${formatDistance(ca.distanceM)} (T+${Math.round(ca.timeSec)}s)`;
+    } else {
+      markerCaEl.style.opacity = '0';
+    }
 
     const earthFade =
-      focusMode === 'earth' && orbitCam.distanceM < earthBody.radiusM * 8
+      focusTarget === 'earth' && orbitCam.distanceM < earthBody.radiusM * 8
         ? 0
         : THREE.MathUtils.clamp((orbitCam.distanceM - 25_000_000) / 30_000_000, 0, 0.85);
     updateMarkerElement(markerEarthEl, earthBody.position, camWorld, vw, vh, earthFade);
 
     const moonFade =
-      focusMode === 'moon' && orbitCam.distanceM < moonBody.radiusM * 8
+      focusTarget === 'moon' && orbitCam.distanceM < moonBody.radiusM * 8
         ? 0
         : THREE.MathUtils.clamp((orbitCam.distanceM - 10_000_000) / 20_000_000, 0, 0.85);
     updateMarkerElement(markerMoonEl, moonBody.position, camWorld, vw, vh, moonFade);
 
-    // Update HUD telemetry at ~15 Hz
+    // Update HUD telemetry & Tactical Command Drawer at ~15 Hz
     if (nowMs - lastHudUpdateMs >= 66) {
       updateShipHud(activeEntry, refBody);
+      tacticalHud.update(simState, activeEntry.state, cachedManeuverPred);
       lastHudUpdateMs = nowMs;
     }
   }
 
   syncActiveShipHeader();
-  updateShipHud(getActiveEntry(), earthBody);
+  updateShipHud(getActiveEntry(), getEarthBody());
+  tacticalHud.update(simState, getActiveEntry().state, cachedManeuverPred);
   requestAnimationFrame(animate);
 }
 

@@ -376,6 +376,380 @@ body {
   font-weight: 600;
 }
 
+/* Scenario Toggle & Dynamic Ship Buttons */
+.scenario-group,
+.dynamic-focus-group {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.hud-btn--xs {
+  padding: 2px 6px;
+  font-size: 9.5px;
+}
+
+.hud-btn--sm {
+  padding: 4px 8px;
+  font-size: 10px;
+  justify-content: center;
+  flex: 1;
+}
+
+.hud-btn--wide {
+  width: 100%;
+  justify-content: space-between;
+  padding: 6px 10px;
+  font-size: 10.5px;
+}
+
+.hud-btn--accent {
+  flex: 1;
+  justify-content: center;
+  background: rgba(56, 189, 248, 0.16);
+  border-color: rgba(56, 189, 248, 0.45);
+  color: var(--accent-cyan);
+}
+
+.hud-btn--amber {
+  background: rgba(245, 158, 11, 0.16);
+  border-color: rgba(245, 158, 11, 0.48);
+  color: var(--accent-amber);
+}
+
+.hud-btn--danger {
+  background: rgba(239, 68, 68, 0.18);
+  border-color: rgba(239, 68, 68, 0.55);
+  color: #fca5a5;
+}
+
+.hud-btn:disabled {
+  opacity: 0.4;
+  cursor: not-allowed;
+}
+
+/* Hostile, Target-Lock, and Closest-Approach Orbital Markers */
+.orbital-marker--hostile .marker-reticle {
+  border-color: #ef4444;
+}
+
+.orbital-marker--hostile .marker-name {
+  color: #f87171;
+}
+
+.orbital-marker--target .marker-reticle {
+  width: 18px;
+  height: 18px;
+  margin-left: -9px;
+  margin-top: -9px;
+  border-width: 1.5px;
+  border-color: #f59e0b;
+  box-shadow: 0 0 8px rgba(245, 158, 11, 0.5);
+}
+
+.orbital-marker--ca .marker-reticle {
+  width: 12px;
+  height: 12px;
+  margin-left: -6px;
+  margin-top: -6px;
+  border: 1.5px dashed var(--accent-amber);
+  border-radius: 50%;
+}
+
+.orbital-marker--ca .marker-name {
+  color: var(--accent-amber);
+  font-weight: 600;
+}
+
+/* Right-Side Collapsible Tactical Command Drawer */
+.tactical-drawer {
+  align-self: flex-end;
+  width: 296px;
+  max-height: calc(100vh - 235px);
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  margin-top: auto;
+  margin-bottom: auto;
+}
+
+.tactical-drawer.is-collapsed .drawer-body {
+  display: none;
+}
+
+.drawer-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  border-bottom: 1px solid var(--panel-border);
+  background: rgba(8, 13, 22, 0.72);
+}
+
+.drawer-tabs {
+  display: flex;
+  flex: 1;
+}
+
+.drawer-tab {
+  appearance: none;
+  flex: 1;
+  padding: 7px 6px;
+  background: transparent;
+  border: none;
+  border-bottom: 2px solid transparent;
+  color: var(--text-muted);
+  font-family: var(--font-mono);
+  font-size: 10px;
+  font-weight: 600;
+  letter-spacing: 0.08em;
+  cursor: pointer;
+  transition: color 0.14s ease, border-color 0.14s ease, background-color 0.14s ease;
+}
+
+.drawer-tab:hover {
+  color: var(--text-primary);
+  background: rgba(30, 41, 59, 0.35);
+}
+
+.drawer-tab.is-active {
+  color: var(--accent-cyan);
+  border-bottom-color: var(--accent-cyan);
+  background: rgba(56, 189, 248, 0.08);
+}
+
+.drawer-collapse-btn {
+  appearance: none;
+  width: 28px;
+  height: 28px;
+  background: transparent;
+  border: none;
+  border-left: 1px solid var(--panel-border);
+  color: var(--text-secondary);
+  font-family: var(--font-mono);
+  font-size: 13px;
+  cursor: pointer;
+}
+
+.drawer-collapse-btn:hover {
+  color: var(--text-primary);
+  background: rgba(30, 41, 59, 0.5);
+}
+
+.drawer-body {
+  padding: 9px 11px;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.tab-pane {
+  display: none;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.tab-pane.is-active {
+  display: flex;
+}
+
+.tac-block {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  padding-bottom: 8px;
+  border-bottom: 1px solid rgba(148, 163, 184, 0.12);
+}
+
+.tac-block:last-child {
+  padding-bottom: 0;
+  border-bottom: none;
+}
+
+.tac-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.tac-row--tight {
+  margin-top: 2px;
+}
+
+.tac-val {
+  font-size: 10.5px;
+  color: var(--text-primary);
+}
+
+.tac-val--amber {
+  color: var(--accent-amber);
+}
+
+.tac-actions {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  margin-top: 2px;
+}
+
+.tac-actions--split {
+  flex-direction: row;
+  gap: 6px;
+}
+
+.tac-actions--quad {
+  flex-direction: row;
+  gap: 4px;
+}
+
+.tac-actions--quad .hud-btn {
+  flex: 1;
+  justify-content: center;
+}
+
+.bar-track {
+  width: 100%;
+  height: 6px;
+  border-radius: 2px;
+  background: rgba(15, 23, 42, 0.9);
+  border: 1px solid rgba(148, 163, 184, 0.16);
+  overflow: hidden;
+}
+
+.bar-track--sm {
+  height: 4px;
+}
+
+.bar-fill {
+  height: 100%;
+  transition: width 0.12s linear;
+}
+
+.bar-fill--thermal {
+  background: linear-gradient(90deg, #38bdf8 0%, #f59e0b 65%, #ef4444 100%);
+}
+
+.bar-fill--cyan {
+  background: var(--accent-cyan);
+}
+
+.bar-fill--red {
+  background: #ef4444;
+}
+
+.armor-bars {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 6px;
+}
+
+.armor-item {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+
+.warn-pill {
+  font-family: var(--font-mono);
+  font-size: 8.5px;
+  font-weight: 700;
+  letter-spacing: 0.06em;
+  padding: 1px 5px;
+  border-radius: 2px;
+  background: rgba(239, 68, 68, 0.22);
+  border: 1px solid rgba(239, 68, 68, 0.65);
+  color: #fca5a5;
+}
+
+.is-hidden {
+  display: none !important;
+}
+
+.tac-slider {
+  width: 100%;
+  height: 4px;
+  accent-color: var(--accent-cyan);
+  cursor: pointer;
+}
+
+.tac-select {
+  width: 100%;
+  padding: 5px 8px;
+  background: rgba(15, 23, 42, 0.85);
+  border: 1px solid rgba(148, 163, 184, 0.28);
+  border-radius: 3px;
+  color: var(--text-primary);
+  font-family: var(--font-mono);
+  font-size: 10.5px;
+}
+
+.tac-check {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  font-family: var(--font-mono);
+  font-size: 9.5px;
+  letter-spacing: 0.04em;
+  color: var(--text-secondary);
+  cursor: pointer;
+}
+
+.tac-check input {
+  accent-color: var(--accent-cyan);
+}
+
+/* Bottom Right Stack: Tactical Event Log + Controls Legend */
+.hud-bottom-right {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 6px;
+  max-width: 440px;
+}
+
+.tactical-log {
+  width: 100%;
+  padding: 6px 9px;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  font-family: var(--font-mono);
+  font-size: 9.5px;
+  max-height: 76px;
+  overflow: hidden;
+}
+
+.tactical-log-line {
+  display: flex;
+  gap: 6px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  color: var(--text-secondary);
+}
+
+.tactical-log-line--damage {
+  color: #fca5a5;
+}
+
+.tactical-log-line--weapon {
+  color: #7dd3fc;
+}
+
+.tactical-log-line--drone {
+  color: #6ee7b7;
+}
+
+.tactical-log-line--maneuver {
+  color: #fcd34d;
+}
+
+.tactical-log-ts {
+  color: var(--text-muted);
+  flex-shrink: 0;
+}
+
 @media (max-width: 900px) {
   .telemetry-divider {
     display: none;
@@ -387,5 +761,9 @@ body {
 
   .controls-legend {
     display: none;
+  }
+
+  .tactical-drawer {
+    width: 245px;
   }
 }
