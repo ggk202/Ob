@@ -37,8 +37,10 @@ export interface LoadedShipModel {
   nodes: IndexedShipNodes;
 }
 
+const BASE_URL = typeof import.meta.env !== 'undefined' ? import.meta.env.BASE_URL : './';
+
 const dracoLoader = new DRACOLoader();
-dracoLoader.setDecoderPath('/libs/draco/');
+dracoLoader.setDecoderPath(`${BASE_URL}libs/draco/`);
 
 const gltfLoader = new GLTFLoader();
 gltfLoader.setDRACOLoader(dracoLoader);

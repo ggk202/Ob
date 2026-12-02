@@ -127,12 +127,13 @@ export interface ShipBlueprint {
 }
 
 export const STANDARD_GRAVITY_MPS2 = 9.80665;
+const BASE_URL = typeof import.meta.env !== 'undefined' ? import.meta.env.BASE_URL : './';
 
 export const KESTREL_CORVETTE: ShipBlueprint = {
   id: 'kestrel_corvette',
   name: 'Kestrel-Class Corvette',
   hullClass: 'Corvette',
-  modelUrl: '/assets/ships/kestrel_corvette.glb',
+  modelUrl: `${BASE_URL}assets/ships/kestrel_corvette.glb`,
   dimensionsM: {
     width: 14,
     height: 12,
@@ -299,7 +300,7 @@ export const VANGUARD_CRUISER: ShipBlueprint = {
   id: 'vanguard_cruiser',
   name: 'Vanguard-Class Cruiser',
   hullClass: 'Heavy Cruiser',
-  modelUrl: '/assets/ships/vanguard_cruiser.glb',
+  modelUrl: `${BASE_URL}assets/ships/vanguard_cruiser.glb`,
   dimensionsM: {
     width: 22,
     height: 22,
@@ -590,7 +591,7 @@ export const HELIOS_CARRIER: ShipBlueprint = {
   id: 'helios_carrier',
   name: 'Helios-Class Drone Carrier',
   hullClass: 'Interplanetary Drone Carrier',
-  modelUrl: '/assets/ships/helios_carrier.glb',
+  modelUrl: `${BASE_URL}assets/ships/helios_carrier.glb`,
   dimensionsM: {
     width: 97,
     height: 48,
@@ -821,7 +822,7 @@ export const SPECTER_DRONE: ShipBlueprint = {
   id: 'specter_drone',
   name: 'Specter-Class Stealth Drone',
   hullClass: 'Stealth Torpedo Drone',
-  modelUrl: '/assets/ships/specter_drone.glb',
+  modelUrl: `${BASE_URL}assets/ships/specter_drone.glb`,
   dimensionsM: {
     width: 20,
     height: 4,
