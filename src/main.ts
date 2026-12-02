@@ -299,6 +299,71 @@ function formatMissionTime(totalSec: number): string {
   return `T+ ${pad(days)}d ${pad(hours)}:${pad(mins)}:${pad(secs)}`;
 }
 
+/**
+ * Generates a lightweight procedural orbital IBL environment map via PMREMGenerator
+ * (crisp solar specular highlight + cool blue Earthshine albedo bounce + deep space void)
+ * so metallic Kapton MLI foil and dark titanium armor plates render with realistic reflections.
+ */
+function createOrbitalEnvironment(
+  renderer: THREE.WebGLRenderer,
+  sunDir: THREE.Vector3
+): THREE.Texture {
+  const pmrem = new THREE.PMREMGenerator(renderer);
+  pmrem.compileEquirectangularShader();
+
+  const envScene = new THREE.Scene();
+  envScene.background = new THREE.Color(0x04070e);
+
+  // Subtle deep-space + cool blue Earthshine ambient sphere
+  const envDomeGeo = new THREE.SphereGeometry(20, 32, 16);
+  const envDomeMat = new THREE.ShaderMaterial({
+    uniforms: {
+      uSunDir: { value: sunDir.clone().normalize() },
+      uEarthDir: { value: new THREE.Vector3(-0.82, -0.45, -0.35).normalize() },
+    },
+    vertexShader: `
+      varying vec3 vDir;
+      void main() {
+        vDir = normalize(position);
+        gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+      }
+    `,
+    fragmentShader: `
+      uniform vec3 uSunDir;
+      uniform vec3 uEarthDir;
+      varying vec3 vDir;
+      void main() {
+        vec3 d = normalize(vDir);
+        // Deep orbital void baseline
+        vec3 col = vec3(0.025, 0.036, 0.058);
+
+        // Cool blue Earthshine hemisphere reflection
+        float earthDot = clamp(dot(d, uEarthDir) * 0.65 + 0.35, 0.0, 1.0);
+        col += vec3(0.14, 0.30, 0.62) * pow(earthDot, 2.2) * 0.85;
+
+        // Subtle cool-white sunlit rim bounce
+        float rimDot = clamp(dot(d, normalize(vec3(0.2, 0.85, -0.5))), 0.0, 1.0);
+        col += vec3(0.22, 0.28, 0.38) * pow(rimDot, 3.0) * 0.45;
+
+        // Crisp high-dynamic-range solar disc & corona for sharp metallic glints
+        float sunDot = max(dot(d, uSunDir), 0.0);
+        col += vec3(1.0, 0.96, 0.88) * (pow(sunDot, 160.0) * 14.0 + pow(sunDot, 18.0) * 0.9);
+
+        gl_FragColor = vec4(col, 1.0);
+      }
+    `,
+    side: THREE.BackSide,
+    depthWrite: false,
+  });
+  envScene.add(new THREE.Mesh(envDomeGeo, envDomeMat));
+
+  const envRT = pmrem.fromScene(envScene, 0.02);
+  envDomeGeo.dispose();
+  envDomeMat.dispose();
+  pmrem.dispose();
+  return envRT.texture;
+}
+
 async function bootstrap(): Promise<void> {
   const canvas = document.getElementById('viewport') as HTMLCanvasElement;
 
@@ -312,6 +377,8 @@ async function bootstrap(): Promise<void> {
   renderer.setSize(window.innerWidth, window.innerHeight);
   renderer.toneMapping = THREE.ACESFilmicToneMapping;
   renderer.toneMappingExposure = 1.08;
+  renderer.shadowMap.enabled = true;
+  renderer.shadowMap.type = THREE.PCFSoftShadowMap;
 
   const scene = new THREE.Scene();
   scene.background = new THREE.Color(0x030508);
@@ -328,10 +395,25 @@ async function bootstrap(): Promise<void> {
     }
   );
 
-  // Lighting: directional sunlight + subtle earthshine fill
-  const sunLight = new THREE.DirectionalLight(0xfff6ea, 3.2);
-  sunLight.position.set(1.0, 0.24, 0.48).normalize();
+  // Lighting: directional sunlight + procedural orbital IBL + subtle earthshine fill
+  const sunDir = new THREE.Vector3(1.0, 0.24, 0.48).normalize();
+  scene.environment = createOrbitalEnvironment(renderer, sunDir);
+
+  const sunLight = new THREE.DirectionalLight(0xfff6ea, 3.3);
+  sunLight.position.copy(sunDir).multiplyScalar(120);
+  sunLight.castShadow = true;
+  sunLight.shadow.mapSize.set(2048, 2048);
+  sunLight.shadow.camera.near = 20;
+  sunLight.shadow.camera.far = 260;
+  const shadowHalfExtent = 46;
+  sunLight.shadow.camera.left = -shadowHalfExtent;
+  sunLight.shadow.camera.right = shadowHalfExtent;
+  sunLight.shadow.camera.top = shadowHalfExtent;
+  sunLight.shadow.camera.bottom = -shadowHalfExtent;
+  sunLight.shadow.bias = -0.0004;
+  sunLight.shadow.normalBias = 0.04;
   scene.add(sunLight);
+  scene.add(sunLight.target);
 
   const hemiLight = new THREE.HemisphereLight(0x4b7bec, 0x0b101a, 0.28);
   scene.add(hemiLight);
@@ -386,7 +468,7 @@ async function bootstrap(): Promise<void> {
   const hardpointsEl = document.getElementById('telem-hardpoints')!;
 
   let loadedShipModel: LoadedShipModel | null = null;
-  loadShipModel(shipBlueprint).then((loaded) => {
+  loadShipModel(shipBlueprint, renderer.capabilities.getMaxAnisotropy()).then((loaded) => {
     loadedShipModel = loaded;
     shipVisualGroup.add(loaded.root);
     modelBadgeEl.textContent = loaded.isPlaceholder ? 'PROCEDURAL FALLBACK' : 'GLB LOADED';
@@ -645,6 +727,20 @@ async function bootstrap(): Promise<void> {
       activeShip.orientation.z,
       activeShip.orientation.w
     );
+
+    // Keep tight high-resolution self-shadow frustum locked on Kestrel-01 at close range
+    const shipCamRange = shipVisualGroup.position.length();
+    const shadowsNearShip = shipCamRange < 2500;
+    sunLight.castShadow = shadowsNearShip;
+    if (shadowsNearShip) {
+      sunLight.target.position.copy(shipVisualGroup.position);
+      sunLight.position.copy(shipVisualGroup.position).addScaledVector(sunDir, 120);
+      sunLight.target.updateMatrixWorld();
+    } else {
+      sunLight.target.position.set(0, 0, 0);
+      sunLight.position.copy(sunDir).multiplyScalar(120);
+      sunLight.target.updateMatrixWorld();
+    }
 
     // Update ship orbit trajectory line vertices in float64 -> camera-relative float32
     const refBody = simState.bodies.find((b) => b.id === simState.referenceBodyId) ?? earthBody;
