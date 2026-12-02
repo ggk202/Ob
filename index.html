@@ -29,6 +29,13 @@
           <span id="marker-ship-dist" class="marker-dist"></span>
         </span>
       </div>
+      <div id="marker-vanguard" class="orbital-marker orbital-marker--ship">
+        <span class="marker-reticle"></span>
+        <span class="marker-label">
+          <span class="marker-name">VANGUARD-01</span>
+          <span id="marker-vanguard-dist" class="marker-dist"></span>
+        </span>
+      </div>
     </div>
 
     <!-- Tactical HUD Overlay -->
@@ -43,6 +50,9 @@
             <span class="control-label">FOCUS</span>
             <button type="button" class="hud-btn is-active" data-focus="ship" id="btn-focus-ship">
               KESTREL-01 <kbd>1</kbd>
+            </button>
+            <button type="button" class="hud-btn" data-focus="vanguard" id="btn-focus-vanguard">
+              VANGUARD-01 <kbd>4</kbd>
             </button>
             <button type="button" class="hud-btn" data-focus="earth" id="btn-focus-earth">
               EARTH <kbd>2</kbd>
@@ -157,7 +167,7 @@
           <span><strong>DRAG</strong> Orbit</span>
           <span><strong>SCROLL</strong> Zoom (12 m – 950 Mm)</span>
           <span><strong>SPACE</strong> Pause</span>
-          <span><strong>1 / 2 / 3</strong> Focus</span>
+          <span><strong>1 / 2 / 3 / 4</strong> Focus</span>
           <span><strong>[ / ]</strong> Time Warp</span>
         </aside>
       </footer>

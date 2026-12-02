@@ -1,4 +1,4 @@
-export type HardpointKind = 'engine_main' | 'rcs' | 'railgun' | 'pdc' | 'vls';
+export type HardpointKind = 'engine_main' | 'rcs' | 'railgun' | 'pdc' | 'laser_pd' | 'vls';
 
 export interface HardpointDef {
   id: string;
@@ -176,8 +176,210 @@ export const KESTREL_CORVETTE: ShipBlueprint = {
   ],
 };
 
+export const VANGUARD_CRUISER: ShipBlueprint = {
+  id: 'vanguard_cruiser',
+  name: 'Vanguard-Class Cruiser',
+  hullClass: 'Heavy Cruiser',
+  modelUrl: '/assets/ships/vanguard_cruiser.glb',
+  dimensionsM: {
+    width: 22,
+    height: 22,
+    length: 118,
+  },
+  dryMassKg: 4_600_000,
+  propulsion: {
+    propellantCapacityKg: 6_400_000,
+    mainThrustN: 16_000_000,
+    ispSeconds: 1450,
+  },
+  thermal: {
+    reactorPowerW: 320_000_000,
+    maxCoreTempK: 1480,
+    radiatorAreaM2: 3100,
+  },
+  armorMm: {
+    nose: 220,
+    flank: 35,
+    aft: 90,
+  },
+  hardpoints: [
+    {
+      id: 'hp_engine_main',
+      kind: 'engine_main',
+      position: [0, 0, 59],
+      direction: [0, 0, 1],
+      label: 'Center Main Drive Nozzle',
+    },
+    {
+      id: 'hp_engine_main_02',
+      kind: 'engine_main',
+      position: [-3.64, 3.64, 59],
+      direction: [0, 0, 1],
+      label: 'Port-Dorsal Drive Nozzle',
+    },
+    {
+      id: 'hp_engine_main_03',
+      kind: 'engine_main',
+      position: [3.64, 3.64, 59],
+      direction: [0, 0, 1],
+      label: 'Stbd-Dorsal Drive Nozzle',
+    },
+    {
+      id: 'hp_engine_main_04',
+      kind: 'engine_main',
+      position: [-3.64, -3.64, 59],
+      direction: [0, 0, 1],
+      label: 'Port-Ventral Drive Nozzle',
+    },
+    {
+      id: 'hp_engine_main_05',
+      kind: 'engine_main',
+      position: [3.64, -3.64, 59],
+      direction: [0, 0, 1],
+      label: 'Stbd-Ventral Drive Nozzle',
+    },
+    {
+      id: 'hp_laser_01',
+      kind: 'laser_pd',
+      position: [0, 11.35, 7],
+      direction: [0, 1, 0],
+      arcDeg: 180,
+      label: 'Dorsal ABL Laser PD',
+    },
+    {
+      id: 'hp_laser_02',
+      kind: 'laser_pd',
+      position: [0, -11.35, 7],
+      direction: [0, -1, 0],
+      arcDeg: 180,
+      label: 'Ventral ABL Laser PD',
+    },
+    {
+      id: 'hp_laser_03',
+      kind: 'laser_pd',
+      position: [11.35, 0, 7],
+      direction: [1, 0, 0],
+      arcDeg: 180,
+      label: 'Starboard ABL Laser PD',
+    },
+    {
+      id: 'hp_laser_04',
+      kind: 'laser_pd',
+      position: [-11.35, 0, 7],
+      direction: [-1, 0, 0],
+      arcDeg: 180,
+      label: 'Port ABL Laser PD',
+    },
+    {
+      id: 'hp_vls_01',
+      kind: 'vls',
+      position: [0, 8.85, -19.5],
+      direction: [0, 1, 0],
+      arcDeg: 360,
+      label: 'Dorsal VLS Bank (Cells 01-08)',
+    },
+    {
+      id: 'hp_vls_02',
+      kind: 'vls',
+      position: [0, -8.85, -19.5],
+      direction: [0, -1, 0],
+      arcDeg: 360,
+      label: 'Ventral VLS Bank (Cells 09-16)',
+    },
+    {
+      id: 'hp_vls_03',
+      kind: 'vls',
+      position: [8.85, 0, -19.5],
+      direction: [1, 0, 0],
+      arcDeg: 360,
+      label: 'Starboard VLS Bank (Cells 17-24)',
+    },
+    {
+      id: 'hp_vls_04',
+      kind: 'vls',
+      position: [-8.85, 0, -19.5],
+      direction: [-1, 0, 0],
+      arcDeg: 360,
+      label: 'Port VLS Bank (Cells 25-32)',
+    },
+    {
+      id: 'hp_pdc_01',
+      kind: 'pdc',
+      position: [0, 8.75, -37],
+      direction: [0, 1, 0],
+      arcDeg: 180,
+      label: 'Dorsal Citadel Kinetic PDC',
+    },
+    {
+      id: 'hp_pdc_02',
+      kind: 'pdc',
+      position: [0, -8.75, -37],
+      direction: [0, -1, 0],
+      arcDeg: 180,
+      label: 'Ventral Citadel Kinetic PDC',
+    },
+    {
+      id: 'hp_rcs_fwd_port_dorsal',
+      kind: 'rcs',
+      position: [-6.12, 6.12, -49.5],
+      direction: [-0.7071, 0.7071, 0],
+      label: 'Bow Inline Port-Dorsal RCS',
+    },
+    {
+      id: 'hp_rcs_fwd_stbd_dorsal',
+      kind: 'rcs',
+      position: [6.12, 6.12, -49.5],
+      direction: [0.7071, 0.7071, 0],
+      label: 'Bow Inline Stbd-Dorsal RCS',
+    },
+    {
+      id: 'hp_rcs_fwd_port_ventral',
+      kind: 'rcs',
+      position: [-6.12, -6.12, -49.5],
+      direction: [-0.7071, -0.7071, 0],
+      label: 'Bow Inline Port-Ventral RCS',
+    },
+    {
+      id: 'hp_rcs_fwd_stbd_ventral',
+      kind: 'rcs',
+      position: [6.12, -6.12, -49.5],
+      direction: [0.7071, -0.7071, 0],
+      label: 'Bow Inline Stbd-Ventral RCS',
+    },
+    {
+      id: 'hp_rcs_aft_port_dorsal',
+      kind: 'rcs',
+      position: [-7.15, 7.15, 49.5],
+      direction: [-0.7071, 0.7071, 0],
+      label: 'Stern Inline Port-Dorsal RCS',
+    },
+    {
+      id: 'hp_rcs_aft_stbd_dorsal',
+      kind: 'rcs',
+      position: [7.15, 7.15, 49.5],
+      direction: [0.7071, 0.7071, 0],
+      label: 'Stern Inline Stbd-Dorsal RCS',
+    },
+    {
+      id: 'hp_rcs_aft_port_ventral',
+      kind: 'rcs',
+      position: [-7.15, -7.15, 49.5],
+      direction: [-0.7071, -0.7071, 0],
+      label: 'Stern Inline Port-Ventral RCS',
+    },
+    {
+      id: 'hp_rcs_aft_stbd_ventral',
+      kind: 'rcs',
+      position: [7.15, -7.15, 49.5],
+      direction: [0.7071, -0.7071, 0],
+      label: 'Stern Inline Stbd-Ventral RCS',
+    },
+  ],
+};
+
 export const SHIP_BLUEPRINTS: Readonly<Record<string, ShipBlueprint>> = {
   [KESTREL_CORVETTE.id]: KESTREL_CORVETTE,
+  [VANGUARD_CRUISER.id]: VANGUARD_CRUISER,
 };
 
 export function getShipBlueprint(id: string): ShipBlueprint {

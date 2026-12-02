@@ -21,7 +21,7 @@ import {
   type Vec3,
 } from './sim/types.ts';
 
-type FocusMode = 'ship' | 'earth' | 'moon';
+type FocusMode = 'ship' | 'vanguard' | 'earth' | 'moon';
 
 const FIXED_STEP_REAL_SEC = 1 / 60;
 const ORBIT_SEGMENTS = 240;
@@ -421,12 +421,12 @@ async function bootstrap(): Promise<void> {
   // Starfield centered around floating origin [0, 0, 0]
   scene.add(createStarfield());
 
-  // Simulation state (Earth + Moon + Kestrel-01)
+  // Simulation state (Earth + Moon + Kestrel-01 & Vanguard-01 in LEO formation)
   const simState = createInitialSimulationState();
   const earthBody = simState.bodies.find((b) => b.id === 'earth')!;
   const moonBody = simState.bodies.find((b) => b.id === 'moon')!;
-  const activeShip = simState.ships.find((s) => s.id === simState.activeShipId)!;
-  const shipBlueprint = getShipBlueprint(activeShip.blueprintId);
+  const kestrelShip = simState.ships.find((s) => s.id === 'kestrel-01')!;
+  const vanguardShip = simState.ships.find((s) => s.id === 'vanguard-01') ?? kestrelShip;
 
   // Planetary meshes
   const earthGroup = createEarthMesh(earthBody.radiusM);
@@ -460,20 +460,54 @@ async function bootstrap(): Promise<void> {
     });
   }
 
-  // Ship visual root & async .glb loader (with procedural placeholder fallback)
-  const shipVisualGroup = new THREE.Group();
-  scene.add(shipVisualGroup);
+  // Multi-vessel visual roots & async .glb loaders (with procedural placeholder fallback)
+  interface ShipVisualEntry {
+    state: ShipState;
+    blueprint: ReturnType<typeof getShipBlueprint>;
+    group: THREE.Group;
+    loaded: LoadedShipModel | null;
+  }
 
+  const shipNameEl = document.getElementById('telem-ship-name')!;
+  const shipClassEl = document.getElementById('telem-ship-class')!;
   const modelBadgeEl = document.getElementById('telem-model-badge')!;
   const hardpointsEl = document.getElementById('telem-hardpoints')!;
 
-  let loadedShipModel: LoadedShipModel | null = null;
-  loadShipModel(shipBlueprint, renderer.capabilities.getMaxAnisotropy()).then((loaded) => {
-    loadedShipModel = loaded;
-    shipVisualGroup.add(loaded.root);
-    modelBadgeEl.textContent = loaded.isPlaceholder ? 'PROCEDURAL FALLBACK' : 'GLB LOADED';
-    hardpointsEl.textContent = `${loaded.nodes.hardpoints.size} INDEXED`;
-  });
+  const shipEntries = new Map<string, ShipVisualEntry>();
+  const maxAniso = renderer.capabilities.getMaxAnisotropy();
+
+  function getActiveEntry(): ShipVisualEntry {
+    return shipEntries.get(simState.activeShipId) ?? shipEntries.get(kestrelShip.id)!;
+  }
+
+  function syncActiveShipHeader(): void {
+    const entry = getActiveEntry();
+    shipNameEl.textContent = entry.state.name.toUpperCase();
+    shipClassEl.textContent = entry.blueprint.hullClass;
+    if (entry.loaded) {
+      modelBadgeEl.textContent = entry.loaded.isPlaceholder ? 'PROCEDURAL FALLBACK' : 'GLB LOADED';
+      hardpointsEl.textContent = `${entry.loaded.nodes.hardpoints.size} INDEXED`;
+    } else {
+      modelBadgeEl.textContent = 'LOADING';
+      hardpointsEl.textContent = `${entry.blueprint.hardpoints.length} SPEC`;
+    }
+  }
+
+  for (const shipState of simState.ships) {
+    const blueprint = getShipBlueprint(shipState.blueprintId);
+    const group = new THREE.Group();
+    scene.add(group);
+    const entry: ShipVisualEntry = { state: shipState, blueprint, group, loaded: null };
+    shipEntries.set(shipState.id, entry);
+
+    loadShipModel(blueprint, maxAniso).then((loaded) => {
+      entry.loaded = loaded;
+      group.add(loaded.root);
+      if (simState.activeShipId === shipState.id) {
+        syncActiveShipHeader();
+      }
+    });
+  }
 
   // Focus & UI wiring
   let focusMode: FocusMode = 'ship';
@@ -503,6 +537,18 @@ async function bootstrap(): Promise<void> {
   const markerMoonEl = document.getElementById('marker-moon')!;
   const markerShipEl = document.getElementById('marker-ship')!;
   const markerShipDistEl = document.getElementById('marker-ship-dist')!;
+  const markerVanguardEl = document.getElementById('marker-vanguard')!;
+  const markerVanguardDistEl = document.getElementById('marker-vanguard-dist')!;
+
+  function updateShadowExtent(halfExtent: number): void {
+    if (Math.abs(sunLight.shadow.camera.right - halfExtent) < 0.5) return;
+    sunLight.shadow.camera.left = -halfExtent;
+    sunLight.shadow.camera.right = halfExtent;
+    sunLight.shadow.camera.top = halfExtent;
+    sunLight.shadow.camera.bottom = -halfExtent;
+    sunLight.shadow.camera.far = Math.max(260, halfExtent * 4.5);
+    sunLight.shadow.camera.updateProjectionMatrix();
+  }
 
   function setFocusMode(mode: FocusMode): void {
     focusMode = mode;
@@ -511,7 +557,17 @@ async function bootstrap(): Promise<void> {
     }
 
     if (mode === 'ship') {
+      simState.activeShipId = kestrelShip.id;
+      syncActiveShipHeader();
+      refreshTrajectory();
+      updateShadowExtent(46);
       orbitCam.setTargetDistance(115);
+    } else if (mode === 'vanguard') {
+      simState.activeShipId = vanguardShip.id;
+      syncActiveShipHeader();
+      refreshTrajectory();
+      updateShadowExtent(86);
+      orbitCam.setTargetDistance(225);
     } else if (mode === 'earth') {
       orbitCam.setTargetDistance(earthBody.radiusM * 3.2);
     } else {
@@ -562,6 +618,8 @@ async function bootstrap(): Promise<void> {
       setFocusMode('earth');
     } else if (e.key === '3') {
       setFocusMode('moon');
+    } else if (e.key === '4') {
+      setFocusMode('vanguard');
     } else if (e.key === '[' || e.key === '-') {
       const idx = TIME_WARP_LEVELS.indexOf(simState.timeWarp as (typeof TIME_WARP_LEVELS)[number]);
       if (idx > 0) setTimeWarp(TIME_WARP_LEVELS[idx - 1]);
@@ -586,10 +644,11 @@ async function bootstrap(): Promise<void> {
 
   function refreshTrajectory(): void {
     const refBody = simState.bodies.find((b) => b.id === simState.referenceBodyId) ?? earthBody;
-    const elements = computeOrbitalElements(activeShip, refBody);
+    const active = getActiveEntry().state;
+    const elements = computeOrbitalElements(active, refBody);
     const durationSec = elements.periodSec ? elements.periodSec * 1.05 : 7200;
 
-    cachedTrajectory = predictTrajectory(simState, activeShip.id, {
+    cachedTrajectory = predictTrajectory(simState, active.id, {
       durationSec,
       steps: ORBIT_SEGMENTS,
       referenceBodyId: refBody.id,
@@ -650,15 +709,16 @@ async function bootstrap(): Promise<void> {
     return dist;
   }
 
-  function updateShipHud(ship: ShipState, refBody: GravityBody): void {
+  function updateShipHud(entry: ShipVisualEntry, refBody: GravityBody): void {
+    const { state: ship, blueprint } = entry;
     const elements = computeOrbitalElements(ship, refBody);
     const propRatio =
-      shipBlueprint.propulsion.propellantCapacityKg > 0
-        ? (ship.propellantMassKg / shipBlueprint.propulsion.propellantCapacityKg) * 100
+      blueprint.propulsion.propellantCapacityKg > 0
+        ? (ship.propellantMassKg / blueprint.propulsion.propellantCapacityKg) * 100
         : 0;
     const wetMassT = (ship.dryMassKg + ship.propellantMassKg) / 1000;
     const dryMassT = ship.dryMassKg / 1000;
-    const deltaV = computeDeltaV(shipBlueprint, ship.propellantMassKg);
+    const deltaV = computeDeltaV(blueprint, ship.propellantMassKg);
 
     simClockEl.textContent = formatMissionTime(simState.simTimeSec);
     telemPropEl.textContent = `${(ship.propellantMassKg / 1000).toFixed(1)} t (${propRatio.toFixed(0)}%)`;
@@ -700,9 +760,13 @@ async function bootstrap(): Promise<void> {
       refreshTrajectory();
     }
 
+    const activeEntry = getActiveEntry();
+
     // Update focus target in float64 world space
     if (focusMode === 'ship') {
-      orbitCam.setTargetPosition(activeShip.position);
+      orbitCam.setTargetPosition(kestrelShip.position);
+    } else if (focusMode === 'vanguard') {
+      orbitCam.setTargetPosition(vanguardShip.position);
     } else if (focusMode === 'earth') {
       orbitCam.setTargetPosition(earthBody.position);
     } else {
@@ -719,22 +783,25 @@ async function bootstrap(): Promise<void> {
     toCameraRelative(moonBody.position, camWorld, moonMesh.position);
     moonMesh.rotation.y = simState.simTimeSec * ((Math.PI * 2) / 2_360_591);
 
-    // Position Kestrel-01 relative to floating origin
-    toCameraRelative(activeShip.position, camWorld, shipVisualGroup.position);
-    shipVisualGroup.quaternion.set(
-      activeShip.orientation.x,
-      activeShip.orientation.y,
-      activeShip.orientation.z,
-      activeShip.orientation.w
-    );
+    // Position all vessels relative to floating origin
+    for (const entry of shipEntries.values()) {
+      toCameraRelative(entry.state.position, camWorld, entry.group.position);
+      entry.group.quaternion.set(
+        entry.state.orientation.x,
+        entry.state.orientation.y,
+        entry.state.orientation.z,
+        entry.state.orientation.w
+      );
+    }
 
-    // Keep tight high-resolution self-shadow frustum locked on Kestrel-01 at close range
-    const shipCamRange = shipVisualGroup.position.length();
+    // Keep tight high-resolution self-shadow frustum locked on the focused warship at close range
+    const shipCamRange = activeEntry.group.position.length();
     const shadowsNearShip = shipCamRange < 2500;
     sunLight.castShadow = shadowsNearShip;
     if (shadowsNearShip) {
-      sunLight.target.position.copy(shipVisualGroup.position);
-      sunLight.position.copy(shipVisualGroup.position).addScaledVector(sunDir, 120);
+      const sunOffset = activeEntry.state.id === vanguardShip.id ? 160 : 120;
+      sunLight.target.position.copy(activeEntry.group.position);
+      sunLight.position.copy(activeEntry.group.position).addScaledVector(sunDir, sunOffset);
       sunLight.target.updateMatrixWorld();
     } else {
       sunLight.target.position.set(0, 0, 0);
@@ -777,16 +844,25 @@ async function bootstrap(): Promise<void> {
     // Update screen-space markers
     const vw = window.innerWidth;
     const vh = window.innerHeight;
-    const shipMarkerFade = THREE.MathUtils.clamp((orbitCam.distanceM - 450) / 800, 0, 1);
-    const shipCamDist = updateMarkerElement(
+    const kestrelDist = updateMarkerElement(
       markerShipEl,
-      activeShip.position,
+      kestrelShip.position,
       camWorld,
       vw,
       vh,
-      shipMarkerFade
+      focusMode === 'ship' ? THREE.MathUtils.clamp((orbitCam.distanceM - 450) / 800, 0, 1) : 0.85
     );
-    markerShipDistEl.textContent = formatDistance(shipCamDist);
+    markerShipDistEl.textContent = formatDistance(kestrelDist);
+
+    const vanguardDist = updateMarkerElement(
+      markerVanguardEl,
+      vanguardShip.position,
+      camWorld,
+      vw,
+      vh,
+      focusMode === 'vanguard' ? THREE.MathUtils.clamp((orbitCam.distanceM - 650) / 900, 0, 1) : 0.85
+    );
+    markerVanguardDistEl.textContent = formatDistance(vanguardDist);
 
     const earthFade =
       focusMode === 'earth' && orbitCam.distanceM < earthBody.radiusM * 8
@@ -802,15 +878,13 @@ async function bootstrap(): Promise<void> {
 
     // Update HUD telemetry at ~15 Hz
     if (nowMs - lastHudUpdateMs >= 66) {
-      updateShipHud(activeShip, refBody);
+      updateShipHud(activeEntry, refBody);
       lastHudUpdateMs = nowMs;
     }
-
-    // Subtle reference to loadedShipModel to ensure readiness hook remains active
-    void loadedShipModel;
   }
 
-  updateShipHud(activeShip, earthBody);
+  syncActiveShipHeader();
+  updateShipHud(getActiveEntry(), earthBody);
   requestAnimationFrame(animate);
 }
 
