@@ -1,4 +1,4 @@
-export type HardpointKind = 'engine_main' | 'rcs' | 'railgun' | 'pdc' | 'laser_pd' | 'vls';
+export type HardpointKind = 'engine_main' | 'rcs' | 'railgun' | 'pdc' | 'laser_pd' | 'vls' | 'dock';
 
 export interface HardpointDef {
   id: string;
@@ -417,9 +417,288 @@ export const VANGUARD_CRUISER: ShipBlueprint = {
   ],
 };
 
+export const HELIOS_CARRIER: ShipBlueprint = {
+  id: 'helios_carrier',
+  name: 'Helios-Class Drone Carrier',
+  hullClass: 'Interplanetary Drone Carrier',
+  modelUrl: '/assets/ships/helios_carrier.glb',
+  dimensionsM: {
+    width: 97,
+    height: 48,
+    length: 220,
+  },
+  dryMassKg: 12_000_000,
+  propulsion: {
+    propellantCapacityKg: 10_500_000,
+    mainThrustN: 48_000_000,
+    ispSeconds: 4800,
+  },
+  thermal: {
+    reactorPowerW: 1_200_000_000,
+    maxCoreTempK: 1650,
+    radiatorAreaM2: 4700,
+  },
+  armorMm: {
+    nose: 420,
+    flank: 25,
+    aft: 140,
+  },
+  hardpoints: [
+    {
+      id: 'hp_engine_main',
+      kind: 'engine_main',
+      position: [0, 0, 110],
+      direction: [0, 0, 1],
+      label: 'Open Magnetic Fusion Torch',
+    },
+    {
+      id: 'hp_dock_01',
+      kind: 'dock',
+      position: [0, 10.6, -66],
+      direction: [0, 1, 0],
+      label: 'Fwd Dorsal Drone Docking Bay 01',
+    },
+    {
+      id: 'hp_dock_02',
+      kind: 'dock',
+      position: [0, -10.6, -66],
+      direction: [0, -1, 0],
+      label: 'Fwd Ventral Drone Docking Bay 02',
+    },
+    {
+      id: 'hp_dock_03',
+      kind: 'dock',
+      position: [10.6, 0, -66],
+      direction: [1, 0, 0],
+      label: 'Fwd Starboard Drone Docking Bay 03',
+    },
+    {
+      id: 'hp_dock_04',
+      kind: 'dock',
+      position: [-10.6, 0, -66],
+      direction: [-1, 0, 0],
+      label: 'Fwd Port Drone Docking Bay 04',
+    },
+    {
+      id: 'hp_dock_05',
+      kind: 'dock',
+      position: [-7.495, 7.495, -36],
+      direction: [-0.7071, 0.7071, 0],
+      label: 'Aft Port-Dorsal Drone Docking Bay 05',
+    },
+    {
+      id: 'hp_dock_06',
+      kind: 'dock',
+      position: [7.495, 7.495, -36],
+      direction: [0.7071, 0.7071, 0],
+      label: 'Aft Stbd-Dorsal Drone Docking Bay 06',
+    },
+    {
+      id: 'hp_dock_07',
+      kind: 'dock',
+      position: [-7.495, -7.495, -36],
+      direction: [-0.7071, -0.7071, 0],
+      label: 'Aft Port-Ventral Drone Docking Bay 07',
+    },
+    {
+      id: 'hp_dock_08',
+      kind: 'dock',
+      position: [7.495, -7.495, -36],
+      direction: [0.7071, -0.7071, 0],
+      label: 'Aft Stbd-Ventral Drone Docking Bay 08',
+    },
+    {
+      id: 'hp_pdc_01',
+      kind: 'pdc',
+      position: [0, 9.85, -7.5],
+      direction: [0, 1, 0],
+      arcDeg: 180,
+      label: 'Citadel Dorsal Kinetic PDC',
+    },
+    {
+      id: 'hp_pdc_02',
+      kind: 'pdc',
+      position: [0, -9.85, -7.5],
+      direction: [0, -1, 0],
+      arcDeg: 180,
+      label: 'Citadel Ventral Kinetic PDC',
+    },
+    {
+      id: 'hp_pdc_03',
+      kind: 'pdc',
+      position: [9.85, 0, 7.5],
+      direction: [1, 0, 0],
+      arcDeg: 180,
+      label: 'Citadel Starboard Kinetic PDC',
+    },
+    {
+      id: 'hp_pdc_04',
+      kind: 'pdc',
+      position: [-9.85, 0, 7.5],
+      direction: [-1, 0, 0],
+      arcDeg: 180,
+      label: 'Citadel Port Kinetic PDC',
+    },
+    {
+      id: 'hp_laser_01',
+      kind: 'laser_pd',
+      position: [0, 10, 7.5],
+      direction: [0, 1, 0],
+      arcDeg: 180,
+      label: 'Citadel Dorsal Laser PD',
+    },
+    {
+      id: 'hp_laser_02',
+      kind: 'laser_pd',
+      position: [0, -10, 7.5],
+      direction: [0, -1, 0],
+      arcDeg: 180,
+      label: 'Citadel Ventral Laser PD',
+    },
+    {
+      id: 'hp_rcs_fwd_port_dorsal',
+      kind: 'rcs',
+      position: [-17, 17, -82.5],
+      direction: [-0.7071, 0.7071, 0],
+      label: 'Shield Rim Port-Dorsal RCS',
+    },
+    {
+      id: 'hp_rcs_fwd_stbd_dorsal',
+      kind: 'rcs',
+      position: [17, 17, -82.5],
+      direction: [0.7071, 0.7071, 0],
+      label: 'Shield Rim Stbd-Dorsal RCS',
+    },
+    {
+      id: 'hp_rcs_fwd_port_ventral',
+      kind: 'rcs',
+      position: [-17, -17, -82.5],
+      direction: [-0.7071, -0.7071, 0],
+      label: 'Shield Rim Port-Ventral RCS',
+    },
+    {
+      id: 'hp_rcs_fwd_stbd_ventral',
+      kind: 'rcs',
+      position: [17, -17, -82.5],
+      direction: [0.7071, -0.7071, 0],
+      label: 'Shield Rim Stbd-Ventral RCS',
+    },
+    {
+      id: 'hp_rcs_aft_port_dorsal',
+      kind: 'rcs',
+      position: [-10.2, 10.2, 83.8],
+      direction: [-0.7071, 0.7071, 0],
+      label: 'Shadow Shield Port-Dorsal RCS',
+    },
+    {
+      id: 'hp_rcs_aft_stbd_dorsal',
+      kind: 'rcs',
+      position: [10.2, 10.2, 83.8],
+      direction: [0.7071, 0.7071, 0],
+      label: 'Shadow Shield Stbd-Dorsal RCS',
+    },
+    {
+      id: 'hp_rcs_aft_port_ventral',
+      kind: 'rcs',
+      position: [-10.2, -10.2, 83.8],
+      direction: [-0.7071, -0.7071, 0],
+      label: 'Shadow Shield Port-Ventral RCS',
+    },
+    {
+      id: 'hp_rcs_aft_stbd_ventral',
+      kind: 'rcs',
+      position: [10.2, -10.2, 83.8],
+      direction: [0.7071, -0.7071, 0],
+      label: 'Shadow Shield Stbd-Ventral RCS',
+    },
+  ],
+};
+
+export const SPECTER_DRONE: ShipBlueprint = {
+  id: 'specter_drone',
+  name: 'Specter-Class Stealth Drone',
+  hullClass: 'Stealth Torpedo Drone',
+  modelUrl: '/assets/ships/specter_drone.glb',
+  dimensionsM: {
+    width: 20,
+    height: 4,
+    length: 24,
+  },
+  dryMassKg: 140_000,
+  propulsion: {
+    propellantCapacityKg: 95_000,
+    mainThrustN: 1_200_000,
+    ispSeconds: 1150,
+  },
+  thermal: {
+    reactorPowerW: 18_000_000,
+    maxCoreTempK: 1280,
+    radiatorAreaM2: 48,
+  },
+  armorMm: {
+    nose: 35,
+    flank: 20,
+    aft: 25,
+  },
+  hardpoints: [
+    {
+      id: 'hp_engine_main',
+      kind: 'engine_main',
+      position: [0, 0, 12],
+      direction: [0, 0, 1],
+      label: '2D Stealth Vectoring Nozzle',
+    },
+    {
+      id: 'hp_vls_01',
+      kind: 'vls',
+      position: [0, -1.56, -0.6],
+      direction: [0, -1, 0],
+      arcDeg: 180,
+      label: 'Ventral 6-Cell Heavy Torpedo Bay',
+    },
+    {
+      id: 'hp_dock_01',
+      kind: 'dock',
+      position: [0, 1.85, -0.5],
+      direction: [0, 1, 0],
+      label: 'Dorsal Parasite Magnetic Docking Collar',
+    },
+    {
+      id: 'hp_rcs_fwd_port',
+      kind: 'rcs',
+      position: [-3.85, -0.18, -5.8],
+      direction: [-1, 0, 0],
+      label: 'Fwd Port Chine RCS',
+    },
+    {
+      id: 'hp_rcs_fwd_stbd',
+      kind: 'rcs',
+      position: [3.85, -0.18, -5.8],
+      direction: [1, 0, 0],
+      label: 'Fwd Stbd Chine RCS',
+    },
+    {
+      id: 'hp_rcs_aft_port',
+      kind: 'rcs',
+      position: [-3.15, 0, 8.2],
+      direction: [-1, 0, 0],
+      label: 'Aft Port Chine RCS',
+    },
+    {
+      id: 'hp_rcs_aft_stbd',
+      kind: 'rcs',
+      position: [3.15, 0, 8.2],
+      direction: [1, 0, 0],
+      label: 'Aft Stbd Chine RCS',
+    },
+  ],
+};
+
 export const SHIP_BLUEPRINTS: Readonly<Record<string, ShipBlueprint>> = {
   [KESTREL_CORVETTE.id]: KESTREL_CORVETTE,
   [VANGUARD_CRUISER.id]: VANGUARD_CRUISER,
+  [HELIOS_CARRIER.id]: HELIOS_CARRIER,
+  [SPECTER_DRONE.id]: SPECTER_DRONE,
 };
 
 export function getShipBlueprint(id: string): ShipBlueprint {

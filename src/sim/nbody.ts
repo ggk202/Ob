@@ -1,4 +1,9 @@
-import { KESTREL_CORVETTE, VANGUARD_CRUISER } from '../data/shipSchema.ts';
+import {
+  HELIOS_CARRIER,
+  KESTREL_CORVETTE,
+  SPECTER_DRONE,
+  VANGUARD_CRUISER,
+} from '../data/shipSchema.ts';
 import {
   type GravityBody,
   type OrbitalElements,
@@ -234,8 +239,62 @@ export function createInitialSimulationState(): SimulationState {
     radiatorDeployed: 1.0,
   };
 
+  const helios: ShipState = {
+    id: 'helios-01',
+    name: 'Helios-01',
+    blueprintId: HELIOS_CARRIER.id,
+    position: {
+      x: earth.position.x + rp - 340,
+      y: earth.position.y - 68,
+      z: earth.position.z + 210,
+    },
+    velocity: {
+      x: earth.velocity.x,
+      y: earth.velocity.y + speedPeriapsis * Math.sin(inclinationRad),
+      z: earth.velocity.z - speedPeriapsis * Math.cos(inclinationRad),
+    },
+    acceleration: { x: 0, y: 0, z: 0 },
+    orientation: {
+      x: Math.sin(inclinationRad * 0.5),
+      y: 0,
+      z: 0,
+      w: Math.cos(inclinationRad * 0.5),
+    },
+    dryMassKg: HELIOS_CARRIER.dryMassKg,
+    propellantMassKg: HELIOS_CARRIER.propulsion.propellantCapacityKg,
+    coreTempK: 420,
+    radiatorDeployed: 1.0,
+  };
+
+  const specter: ShipState = {
+    id: 'specter-01',
+    name: 'Specter-01',
+    blueprintId: SPECTER_DRONE.id,
+    position: {
+      x: earth.position.x + rp - 255,
+      y: earth.position.y - 24,
+      z: earth.position.z + 142,
+    },
+    velocity: {
+      x: earth.velocity.x,
+      y: earth.velocity.y + speedPeriapsis * Math.sin(inclinationRad),
+      z: earth.velocity.z - speedPeriapsis * Math.cos(inclinationRad),
+    },
+    acceleration: { x: 0, y: 0, z: 0 },
+    orientation: {
+      x: Math.sin(inclinationRad * 0.5),
+      y: 0,
+      z: 0,
+      w: Math.cos(inclinationRad * 0.5),
+    },
+    dryMassKg: SPECTER_DRONE.dryMassKg,
+    propellantMassKg: SPECTER_DRONE.propulsion.propellantCapacityKg,
+    coreTempK: 315,
+    radiatorDeployed: 1.0,
+  };
+
   const bodies = [earth, moon];
-  const ships = [ship, vanguard];
+  const ships = [ship, vanguard, helios, specter];
   computeAccelerations(bodies, ships);
 
   return {

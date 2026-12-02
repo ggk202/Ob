@@ -21,7 +21,7 @@ import {
   type Vec3,
 } from './sim/types.ts';
 
-type FocusMode = 'ship' | 'vanguard' | 'earth' | 'moon';
+type FocusMode = 'ship' | 'vanguard' | 'helios' | 'specter' | 'earth' | 'moon';
 
 const FIXED_STEP_REAL_SEC = 1 / 60;
 const ORBIT_SEGMENTS = 240;
@@ -421,12 +421,14 @@ async function bootstrap(): Promise<void> {
   // Starfield centered around floating origin [0, 0, 0]
   scene.add(createStarfield());
 
-  // Simulation state (Earth + Moon + Kestrel-01 & Vanguard-01 in LEO formation)
+  // Simulation state (Earth + Moon + Kestrel-01, Vanguard-01, Helios-01 & Specter-01 in LEO formation)
   const simState = createInitialSimulationState();
   const earthBody = simState.bodies.find((b) => b.id === 'earth')!;
   const moonBody = simState.bodies.find((b) => b.id === 'moon')!;
   const kestrelShip = simState.ships.find((s) => s.id === 'kestrel-01')!;
   const vanguardShip = simState.ships.find((s) => s.id === 'vanguard-01') ?? kestrelShip;
+  const heliosShip = simState.ships.find((s) => s.id === 'helios-01') ?? kestrelShip;
+  const specterShip = simState.ships.find((s) => s.id === 'specter-01') ?? kestrelShip;
 
   // Planetary meshes
   const earthGroup = createEarthMesh(earthBody.radiusM);
@@ -475,6 +477,39 @@ async function bootstrap(): Promise<void> {
 
   const shipEntries = new Map<string, ShipVisualEntry>();
   const maxAniso = renderer.capabilities.getMaxAnisotropy();
+  let dockedSpectersMounted = false;
+
+  const SPECTER_DOCK_FOLD_RAD = THREE.MathUtils.degToRad(76);
+  const SPECTER_DOCK_OFFSET_Y = 1.85;
+  const SPECTER_DOCK_OFFSET_Z = 0.5;
+
+  function tryMountDockedSpecters(): void {
+    if (dockedSpectersMounted) return;
+    const heliosEntry = shipEntries.get(heliosShip.id);
+    const specterEntry = shipEntries.get(specterShip.id);
+    if (!heliosEntry?.loaded || !specterEntry?.loaded) return;
+    if (heliosEntry.loaded.isPlaceholder || specterEntry.loaded.isPlaceholder) return;
+
+    dockedSpectersMounted = true;
+    for (let i = 1; i <= 8; i++) {
+      const dockId = `hp_dock_0${i}`;
+      const dockNode = heliosEntry.loaded.nodes.hardpoints.get(dockId);
+      if (!dockNode) continue;
+
+      const droneClone = specterEntry.loaded.root.clone(true);
+      droneClone.name = `docked_specter_0${i}`;
+      // Flip Specter dorsal docking collar (+Y) onto Helios radial gantry (+Y) while keeping -Z forward
+      droneClone.rotation.set(0, 0, Math.PI);
+      droneClone.position.set(0, SPECTER_DOCK_OFFSET_Y, SPECTER_DOCK_OFFSET_Z);
+
+      const portPivot = droneClone.getObjectByName('radiator_port_pivot');
+      if (portPivot) portPivot.rotation.y = SPECTER_DOCK_FOLD_RAD;
+      const stbdPivot = droneClone.getObjectByName('radiator_stbd_pivot');
+      if (stbdPivot) stbdPivot.rotation.y = -SPECTER_DOCK_FOLD_RAD;
+
+      dockNode.add(droneClone);
+    }
+  }
 
   function getActiveEntry(): ShipVisualEntry {
     return shipEntries.get(simState.activeShipId) ?? shipEntries.get(kestrelShip.id)!;
@@ -506,6 +541,7 @@ async function bootstrap(): Promise<void> {
       if (simState.activeShipId === shipState.id) {
         syncActiveShipHeader();
       }
+      tryMountDockedSpecters();
     });
   }
 
@@ -539,6 +575,10 @@ async function bootstrap(): Promise<void> {
   const markerShipDistEl = document.getElementById('marker-ship-dist')!;
   const markerVanguardEl = document.getElementById('marker-vanguard')!;
   const markerVanguardDistEl = document.getElementById('marker-vanguard-dist')!;
+  const markerHeliosEl = document.getElementById('marker-helios')!;
+  const markerHeliosDistEl = document.getElementById('marker-helios-dist')!;
+  const markerSpecterEl = document.getElementById('marker-specter')!;
+  const markerSpecterDistEl = document.getElementById('marker-specter-dist')!;
 
   function updateShadowExtent(halfExtent: number): void {
     if (Math.abs(sunLight.shadow.camera.right - halfExtent) < 0.5) return;
@@ -568,6 +608,18 @@ async function bootstrap(): Promise<void> {
       refreshTrajectory();
       updateShadowExtent(96);
       orbitCam.setTargetDistance(240);
+    } else if (mode === 'helios') {
+      simState.activeShipId = heliosShip.id;
+      syncActiveShipHeader();
+      refreshTrajectory();
+      updateShadowExtent(155);
+      orbitCam.setTargetDistance(360);
+    } else if (mode === 'specter') {
+      simState.activeShipId = specterShip.id;
+      syncActiveShipHeader();
+      refreshTrajectory();
+      updateShadowExtent(24);
+      orbitCam.setTargetDistance(42);
     } else if (mode === 'earth') {
       orbitCam.setTargetDistance(earthBody.radiusM * 3.2);
     } else {
@@ -620,6 +672,10 @@ async function bootstrap(): Promise<void> {
       setFocusMode('moon');
     } else if (e.key === '4') {
       setFocusMode('vanguard');
+    } else if (e.key === '5') {
+      setFocusMode('helios');
+    } else if (e.key === '6') {
+      setFocusMode('specter');
     } else if (e.key === '[' || e.key === '-') {
       const idx = TIME_WARP_LEVELS.indexOf(simState.timeWarp as (typeof TIME_WARP_LEVELS)[number]);
       if (idx > 0) setTimeWarp(TIME_WARP_LEVELS[idx - 1]);
@@ -767,6 +823,10 @@ async function bootstrap(): Promise<void> {
       orbitCam.setTargetPosition(kestrelShip.position);
     } else if (focusMode === 'vanguard') {
       orbitCam.setTargetPosition(vanguardShip.position);
+    } else if (focusMode === 'helios') {
+      orbitCam.setTargetPosition(heliosShip.position);
+    } else if (focusMode === 'specter') {
+      orbitCam.setTargetPosition(specterShip.position);
     } else if (focusMode === 'earth') {
       orbitCam.setTargetPosition(earthBody.position);
     } else {
@@ -796,10 +856,13 @@ async function bootstrap(): Promise<void> {
 
     // Keep tight high-resolution self-shadow frustum locked on the focused warship at close range
     const shipCamRange = activeEntry.group.position.length();
-    const shadowsNearShip = shipCamRange < 2500;
+    const shadowsNearShip = shipCamRange < 3500;
     sunLight.castShadow = shadowsNearShip;
     if (shadowsNearShip) {
-      const sunOffset = activeEntry.state.id === vanguardShip.id ? 160 : 120;
+      let sunOffset = 120;
+      if (activeEntry.state.id === heliosShip.id) sunOffset = 280;
+      else if (activeEntry.state.id === vanguardShip.id) sunOffset = 160;
+      else if (activeEntry.state.id === specterShip.id) sunOffset = 80;
       sunLight.target.position.copy(activeEntry.group.position);
       sunLight.position.copy(activeEntry.group.position).addScaledVector(sunDir, sunOffset);
       sunLight.target.updateMatrixWorld();
@@ -863,6 +926,26 @@ async function bootstrap(): Promise<void> {
       focusMode === 'vanguard' ? THREE.MathUtils.clamp((orbitCam.distanceM - 650) / 900, 0, 1) : 0.85
     );
     markerVanguardDistEl.textContent = formatDistance(vanguardDist);
+
+    const heliosDist = updateMarkerElement(
+      markerHeliosEl,
+      heliosShip.position,
+      camWorld,
+      vw,
+      vh,
+      focusMode === 'helios' ? THREE.MathUtils.clamp((orbitCam.distanceM - 950) / 1200, 0, 1) : 0.85
+    );
+    markerHeliosDistEl.textContent = formatDistance(heliosDist);
+
+    const specterDist = updateMarkerElement(
+      markerSpecterEl,
+      specterShip.position,
+      camWorld,
+      vw,
+      vh,
+      focusMode === 'specter' ? THREE.MathUtils.clamp((orbitCam.distanceM - 220) / 500, 0, 1) : 0.85
+    );
+    markerSpecterDistEl.textContent = formatDistance(specterDist);
 
     const earthFade =
       focusMode === 'earth' && orbitCam.distanceM < earthBody.radiusM * 8
