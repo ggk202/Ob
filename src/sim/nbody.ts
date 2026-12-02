@@ -1,4 +1,4 @@
-import { KESTREL_CORVETTE } from '../data/shipSchema.ts';
+import { KESTREL_CORVETTE, VANGUARD_CRUISER } from '../data/shipSchema.ts';
 import {
   type GravityBody,
   type OrbitalElements,
@@ -207,8 +207,35 @@ export function createInitialSimulationState(): SimulationState {
     radiatorDeployed: 1.0,
   };
 
+  const vanguard: ShipState = {
+    id: 'vanguard-01',
+    name: 'Vanguard-01',
+    blueprintId: VANGUARD_CRUISER.id,
+    position: {
+      x: earth.position.x + rp + 185,
+      y: earth.position.y + 38,
+      z: earth.position.z + 110,
+    },
+    velocity: {
+      x: earth.velocity.x,
+      y: earth.velocity.y + speedPeriapsis * Math.sin(inclinationRad),
+      z: earth.velocity.z - speedPeriapsis * Math.cos(inclinationRad),
+    },
+    acceleration: { x: 0, y: 0, z: 0 },
+    orientation: {
+      x: Math.sin(inclinationRad * 0.5),
+      y: 0,
+      z: 0,
+      w: Math.cos(inclinationRad * 0.5),
+    },
+    dryMassKg: VANGUARD_CRUISER.dryMassKg,
+    propellantMassKg: VANGUARD_CRUISER.propulsion.propellantCapacityKg,
+    coreTempK: 390,
+    radiatorDeployed: 1.0,
+  };
+
   const bodies = [earth, moon];
-  const ships = [ship];
+  const ships = [ship, vanguard];
   computeAccelerations(bodies, ships);
 
   return {

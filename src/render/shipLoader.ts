@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { DRACOLoader } from 'three/examples/jsm/loaders/DRACOLoader.js';
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
 import type { HardpointDef, ShipBlueprint } from '../data/shipSchema.ts';
 
@@ -22,7 +23,11 @@ export interface LoadedShipModel {
   nodes: IndexedShipNodes;
 }
 
+const dracoLoader = new DRACOLoader();
+dracoLoader.setDecoderPath('/libs/draco/');
+
 const gltfLoader = new GLTFLoader();
+gltfLoader.setDRACOLoader(dracoLoader);
 const GLTF_BINARY_MAGIC = 0x46546c67; // 'glTF' little-endian
 
 /**
@@ -274,33 +279,62 @@ export function createProceduralPlaceholder(blueprint: ShipBlueprint): LoadedShi
   };
 }
 
+function configureShipRenderState(root: THREE.Object3D, maxAnisotropy: number): void {
+  const aniso = Math.max(1, Math.min(8, maxAnisotropy));
+  root.traverse((obj) => {
+    if (!(obj instanceof THREE.Mesh)) return;
+    obj.castShadow = true;
+    obj.receiveShadow = true;
+    const mats = Array.isArray(obj.material) ? obj.material : [obj.material];
+    for (const mat of mats) {
+      if (mat instanceof THREE.MeshStandardMaterial) {
+        if (mat.map) mat.map.anisotropy = aniso;
+        if (mat.normalMap) mat.normalMap.anisotropy = aniso;
+        if (mat.roughnessMap) mat.roughnessMap.anisotropy = aniso;
+        if (mat.metalnessMap) mat.metalnessMap.anisotropy = aniso;
+        if (mat.aoMap) mat.aoMap.anisotropy = aniso;
+      }
+    }
+  });
+}
+
 /**
  * Loads the ship's external .glb model from `blueprint.modelUrl`, falling back cleanly
  * to a blueprint-accurate procedural placeholder when the .glb file is not yet present.
  */
-export async function loadShipModel(blueprint: ShipBlueprint): Promise<LoadedShipModel> {
+export async function loadShipModel(
+  blueprint: ShipBlueprint,
+  maxAnisotropy = 8
+): Promise<LoadedShipModel> {
   try {
     const response = await fetch(blueprint.modelUrl);
     const contentType = response.headers.get('content-type') ?? '';
     if (!response.ok || contentType.includes('text/html')) {
-      return createProceduralPlaceholder(blueprint);
+      const fallback = createProceduralPlaceholder(blueprint);
+      configureShipRenderState(fallback.root, maxAnisotropy);
+      return fallback;
     }
 
     const buffer = await response.arrayBuffer();
     if (buffer.byteLength < 12) {
-      return createProceduralPlaceholder(blueprint);
+      const fallback = createProceduralPlaceholder(blueprint);
+      configureShipRenderState(fallback.root, maxAnisotropy);
+      return fallback;
     }
 
     const headerView = new DataView(buffer);
     const magic = headerView.getUint32(0, true);
     if (magic !== GLTF_BINARY_MAGIC) {
-      return createProceduralPlaceholder(blueprint);
+      const fallback = createProceduralPlaceholder(blueprint);
+      configureShipRenderState(fallback.root, maxAnisotropy);
+      return fallback;
     }
 
     const gltf = await gltfLoader.parseAsync(buffer, '');
     const root = new THREE.Group();
     root.name = blueprint.id;
     root.add(gltf.scene);
+    configureShipRenderState(root, maxAnisotropy);
 
     return {
       root,
@@ -308,6 +342,8 @@ export async function loadShipModel(blueprint: ShipBlueprint): Promise<LoadedShi
       nodes: indexShipNodes(root),
     };
   } catch {
-    return createProceduralPlaceholder(blueprint);
+    const fallback = createProceduralPlaceholder(blueprint);
+    configureShipRenderState(fallback.root, maxAnisotropy);
+    return fallback;
   }
 }
