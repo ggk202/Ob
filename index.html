@@ -3,16 +3,16 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <title>Orbital Duel — Tactical N-Body Scaffold</title>
+    <title>Orbital Duel — Tactical N-Body Combat & Maneuver Engine</title>
     <meta
       name="description"
-      content="Near-future hard sci-fi 3D orbital space combat engine scaffold featuring float64 Earth-Moon N-body integration, floating-origin rendering, and seamless zoom."
+      content="Near-future hard sci-fi 3D orbital warship combat engine featuring float64 Earth-Moon N-body integration, live ship systems, orbital maneuver planning, and tactical weapons."
     />
   </head>
   <body>
     <canvas id="viewport" aria-label="Orbital Duel 3D tactical viewport"></canvas>
 
-    <!-- Screen-projected orbital markers (ship / planetary bodies) -->
+    <!-- Screen-projected orbital markers (ships / planetary bodies / closest approach) -->
     <div id="markers-layer" aria-hidden="true">
       <div id="marker-earth" class="orbital-marker orbital-marker--body">
         <span class="marker-reticle"></span>
@@ -22,20 +22,14 @@
         <span class="marker-reticle"></span>
         <span class="marker-label">MOON</span>
       </div>
-      <div id="marker-ship" class="orbital-marker orbital-marker--ship">
+      <div id="marker-ca" class="orbital-marker orbital-marker--ca">
         <span class="marker-reticle"></span>
         <span class="marker-label">
-          <span class="marker-name">KESTREL-01</span>
-          <span id="marker-ship-dist" class="marker-dist"></span>
+          <span class="marker-name">CLOSEST APPROACH</span>
+          <span id="marker-ca-dist" class="marker-dist"></span>
         </span>
       </div>
-      <div id="marker-vanguard" class="orbital-marker orbital-marker--ship">
-        <span class="marker-reticle"></span>
-        <span class="marker-label">
-          <span class="marker-name">VANGUARD-01</span>
-          <span id="marker-vanguard-dist" class="marker-dist"></span>
-        </span>
-      </div>
+      <div id="dynamic-markers-layer"></div>
     </div>
 
     <!-- Tactical HUD Overlay -->
@@ -44,16 +38,30 @@
         <div class="hud-panel hud-brand">
           <div class="brand-title-row">
             <h1 class="brand-title">ORBITAL DUEL</h1>
-            <span class="brand-sub">N-BODY SCAFFOLD</span>
+            <div class="scenario-group" role="group" aria-label="Scenario preset">
+              <button type="button" class="hud-btn hud-btn--xs is-active" data-scenario="formation" id="btn-scen-formation">
+                FORMATION
+              </button>
+              <button type="button" class="hud-btn hud-btn--xs" data-scenario="duel" id="btn-scen-duel">
+                DUEL
+              </button>
+            </div>
           </div>
-          <div class="focus-group" role="group" aria-label="Camera focus target">
+          <div class="focus-group" role="group" aria-label="Camera focus target" id="focus-buttons-group">
             <span class="control-label">FOCUS</span>
-            <button type="button" class="hud-btn is-active" data-focus="ship" id="btn-focus-ship">
+            <button type="button" class="hud-btn is-active" data-focus="kestrel-01" id="btn-focus-ship">
               KESTREL-01 <kbd>1</kbd>
             </button>
-            <button type="button" class="hud-btn" data-focus="vanguard" id="btn-focus-vanguard">
+            <button type="button" class="hud-btn" data-focus="vanguard-01" id="btn-focus-vanguard">
               VANGUARD-01 <kbd>4</kbd>
             </button>
+            <button type="button" class="hud-btn" data-focus="helios-01" id="btn-focus-helios">
+              HELIOS-01 <kbd>5</kbd>
+            </button>
+            <button type="button" class="hud-btn" data-focus="specter-01" id="btn-focus-specter">
+              SPECTER-01 <kbd>6</kbd>
+            </button>
+            <span id="dynamic-focus-buttons" class="dynamic-focus-group"></span>
             <button type="button" class="hud-btn" data-focus="earth" id="btn-focus-earth">
               EARTH <kbd>2</kbd>
             </button>
@@ -77,7 +85,7 @@
 
           <div class="warp-group" role="group" aria-label="Simulation time warp">
             <span class="control-label">WARP</span>
-            <button type="button" class="hud-btn is-active" data-warp="1">1× </button>
+            <button type="button" class="hud-btn is-active" data-warp="1">1×</button>
             <button type="button" class="hud-btn" data-warp="10">10×</button>
             <button type="button" class="hud-btn" data-warp="50">50×</button>
             <button type="button" class="hud-btn" data-warp="250">250×</button>
@@ -91,6 +99,204 @@
           </div>
         </div>
       </header>
+
+      <!-- Collapsible Right-Side Tactical Command Drawer -->
+      <aside class="hud-panel tactical-drawer" id="tactical-drawer" aria-label="Tactical ship command">
+        <div class="drawer-header">
+          <div class="drawer-tabs" role="tablist">
+            <button type="button" class="drawer-tab is-active" data-tab="systems" id="tab-systems">SYSTEMS</button>
+            <button type="button" class="drawer-tab" data-tab="maneuver" id="tab-maneuver">MANEUVER</button>
+            <button type="button" class="drawer-tab" data-tab="weapons" id="tab-weapons">WEAPONS</button>
+          </div>
+          <button type="button" class="drawer-collapse-btn" id="btn-drawer-toggle" title="Collapse / Expand Drawer">
+            –
+          </button>
+        </div>
+
+        <div class="drawer-body" id="drawer-body">
+          <!-- TAB 1: SYSTEMS (Thermal, Radiators, Manual Throttle, Armor, Helios Drone Bay) -->
+          <div class="tab-pane is-active" data-pane="systems" id="pane-systems">
+            <div class="tac-block">
+              <div class="tac-row">
+                <span class="telem-label">REACTOR CORE TEMP</span>
+                <span id="sys-temp-val" class="mono-val tac-val">340 K</span>
+              </div>
+              <div class="bar-track">
+                <div id="sys-temp-bar" class="bar-fill bar-fill--thermal" style="width: 15%"></div>
+              </div>
+              <div class="tac-row tac-row--tight">
+                <span id="sys-rad-status" class="telem-label">RADIATORS: 100% DEPLOYED</span>
+                <span id="sys-thermal-warn" class="warn-pill is-hidden">OVERHEAT THROTTLE</span>
+              </div>
+              <div class="tac-actions">
+                <button type="button" class="hud-btn hud-btn--wide" id="btn-toggle-radiators">
+                  RETRACT RADIATORS <kbd>R</kbd>
+                </button>
+              </div>
+            </div>
+
+            <div class="tac-block">
+              <div class="tac-row">
+                <span class="telem-label">MAIN DRIVE THROTTLE</span>
+                <span id="sys-throttle-val" class="mono-val tac-val">0%</span>
+              </div>
+              <input type="range" id="slider-throttle" class="tac-slider" min="0" max="100" step="1" value="0" />
+              <div class="tac-actions tac-actions--split">
+                <button type="button" class="hud-btn hud-btn--sm" id="btn-throttle-full">FULL BURN</button>
+                <button type="button" class="hud-btn hud-btn--sm" id="btn-throttle-cut">CUT <kbd>X</kbd></button>
+              </div>
+            </div>
+
+            <div class="tac-block">
+              <div class="tac-row">
+                <span class="telem-label">HULL & DIRECTIONAL ARMOR</span>
+                <span id="sys-hull-val" class="mono-val tac-val">100%</span>
+              </div>
+              <div class="armor-bars">
+                <div class="armor-item">
+                  <span class="telem-label">NOSE</span>
+                  <div class="bar-track bar-track--sm"><div id="sys-armor-nose" class="bar-fill bar-fill--cyan" style="width: 100%"></div></div>
+                </div>
+                <div class="armor-item">
+                  <span class="telem-label">FLANK</span>
+                  <div class="bar-track bar-track--sm"><div id="sys-armor-flank" class="bar-fill bar-fill--cyan" style="width: 100%"></div></div>
+                </div>
+                <div class="armor-item">
+                  <span class="telem-label">AFT</span>
+                  <div class="bar-track bar-track--sm"><div id="sys-armor-aft" class="bar-fill bar-fill--cyan" style="width: 100%"></div></div>
+                </div>
+              </div>
+            </div>
+
+            <div class="tac-block is-hidden" id="sys-drone-bay-block">
+              <div class="tac-row">
+                <span class="telem-label">PARASITE DRONE BAY</span>
+                <span id="sys-drones-val" class="mono-val tac-val">8 / 8 DOCKED</span>
+              </div>
+              <div class="tac-actions tac-actions--split">
+                <button type="button" class="hud-btn hud-btn--accent" id="btn-deploy-drone">
+                  DEPLOY SPECTER <kbd>L</kbd>
+                </button>
+                <button type="button" class="hud-btn hud-btn--sm" id="btn-deploy-all">
+                  LAUNCH WING
+                </button>
+              </div>
+            </div>
+          </div>
+
+          <!-- TAB 2: MANEUVER PLANNER -->
+          <div class="tab-pane" data-pane="maneuver" id="pane-maneuver">
+            <div class="tac-block">
+              <div class="tac-row">
+                <span class="telem-label">ATTITUDE HOLD</span>
+                <span id="man-att-val" class="mono-val tac-val">MANUAL</span>
+              </div>
+              <div class="tac-actions tac-actions--quad">
+                <button type="button" class="hud-btn hud-btn--xs" data-attitude="prograde">PRO</button>
+                <button type="button" class="hud-btn hud-btn--xs" data-attitude="retrograde">RETRO</button>
+                <button type="button" class="hud-btn hud-btn--xs" data-attitude="target">TGT</button>
+                <button type="button" class="hud-btn hud-btn--xs is-active" data-attitude="manual">FREE</button>
+              </div>
+            </div>
+
+            <div class="tac-block">
+              <div class="tac-row">
+                <span class="telem-label">PROGRADE / RETRO Δv</span>
+                <span id="man-pro-val" class="mono-val tac-val">0.0 m/s</span>
+              </div>
+              <input type="range" id="slider-dv-pro" class="tac-slider" min="-500" max="500" step="1" value="0" />
+
+              <div class="tac-row">
+                <span class="telem-label">NORMAL / ANTI-NORMAL Δv</span>
+                <span id="man-nrm-val" class="mono-val tac-val">0.0 m/s</span>
+              </div>
+              <input type="range" id="slider-dv-nrm" class="tac-slider" min="-300" max="300" step="1" value="0" />
+
+              <div class="tac-row">
+                <span class="telem-label">RADIAL OUT / IN Δv</span>
+                <span id="man-rad-val" class="mono-val tac-val">0.0 m/s</span>
+              </div>
+              <input type="range" id="slider-dv-rad" class="tac-slider" min="-300" max="300" step="1" value="0" />
+
+              <div class="tac-row">
+                <span class="telem-label">IGNITION LEAD TIME</span>
+                <span id="man-lead-val" class="mono-val tac-val">T+ 15 s</span>
+              </div>
+              <input type="range" id="slider-dv-lead" class="tac-slider" min="0" max="300" step="5" value="15" />
+            </div>
+
+            <div class="tac-block">
+              <div class="tac-row">
+                <span class="telem-label">PLANNED BURN Δv</span>
+                <span id="man-total-dv" class="mono-val tac-val tac-val--amber">0.0 m/s</span>
+              </div>
+              <div class="tac-row">
+                <span class="telem-label">PREDICTED CLOSEST APPR.</span>
+                <span id="man-ca-val" class="mono-val tac-val">—</span>
+              </div>
+              <div class="tac-actions tac-actions--split">
+                <button type="button" class="hud-btn hud-btn--sm" id="btn-plot-intercept">PLOT INTERCEPT</button>
+                <button type="button" class="hud-btn hud-btn--sm" id="btn-clear-burn">ZERO</button>
+              </div>
+              <div class="tac-actions">
+                <button type="button" class="hud-btn hud-btn--wide hud-btn--amber" id="btn-exec-burn">
+                  EXECUTE BURN <kbd>B</kbd>
+                </button>
+              </div>
+            </div>
+          </div>
+
+          <!-- TAB 3: WEAPONS & TARGETING -->
+          <div class="tab-pane" data-pane="weapons" id="pane-weapons">
+            <div class="tac-block">
+              <div class="tac-row">
+                <span class="telem-label">TARGET LOCK</span>
+                <button type="button" class="hud-btn hud-btn--xs" id="btn-cycle-target">CYCLE <kbd>TAB</kbd></button>
+              </div>
+              <select id="select-target" class="tac-select" aria-label="Select target vessel"></select>
+              <div class="tac-row tac-row--tight">
+                <span class="telem-label">RANGE / CLOSURE</span>
+                <span id="wpn-tgt-range" class="mono-val tac-val">—</span>
+              </div>
+              <div class="tac-row tac-row--tight">
+                <span class="telem-label">TARGET HULL</span>
+                <span id="wpn-tgt-hull" class="mono-val tac-val">—</span>
+              </div>
+              <div class="bar-track bar-track--sm">
+                <div id="wpn-tgt-hull-bar" class="bar-fill bar-fill--red" style="width: 100%"></div>
+              </div>
+            </div>
+
+            <div class="tac-block">
+              <div class="tac-actions">
+                <button type="button" class="hud-btn hud-btn--wide" id="btn-fire-railgun">
+                  <span>FIRE RAILGUN <kbd>F</kbd></span>
+                  <span id="wpn-rail-ammo" class="mono-val">—</span>
+                </button>
+                <button type="button" class="hud-btn hud-btn--wide" id="btn-toggle-lasers">
+                  <span>COMBAT LASERS <kbd>G</kbd></span>
+                  <span id="wpn-laser-state" class="mono-val">OFF</span>
+                </button>
+                <button type="button" class="hud-btn hud-btn--wide" id="btn-fire-torpedo">
+                  <span>LAUNCH TORPEDO <kbd>T</kbd></span>
+                  <span id="wpn-torp-ammo" class="mono-val">—</span>
+                </button>
+              </div>
+            </div>
+
+            <div class="tac-block">
+              <label class="tac-check">
+                <input type="checkbox" id="chk-auto-pd" checked />
+                <span>AUTONOMOUS POINT DEFENSE (PDC / LASER PD)</span>
+              </label>
+              <label class="tac-check">
+                <input type="checkbox" id="chk-opfor-ai" />
+                <span>OPFOR TACTICAL AI (VANGUARD-01 HOSTILE)</span>
+              </label>
+            </div>
+          </div>
+        </div>
+      </aside>
 
       <footer class="hud-bottom">
         <section class="hud-panel telemetry-panel" aria-label="Vessel and orbital telemetry">
@@ -118,11 +324,11 @@
               </div>
               <div class="telem-item">
                 <span class="telem-label">HARDPOINTS</span>
-                <span id="telem-hardpoints" class="telem-val mono-val">5 INDEXED</span>
+                <span id="telem-hardpoints" class="telem-val mono-val">13 INDEXED</span>
               </div>
               <div class="telem-item">
                 <span class="telem-label">CAMERA RANGE</span>
-                <span id="telem-cam-dist" class="telem-val mono-val">110 m</span>
+                <span id="telem-cam-dist" class="telem-val mono-val">115 m</span>
               </div>
             </div>
           </div>
@@ -163,13 +369,17 @@
           </div>
         </section>
 
-        <aside class="hud-panel controls-legend" aria-label="Viewport controls">
-          <span><strong>DRAG</strong> Orbit</span>
-          <span><strong>SCROLL</strong> Zoom (12 m – 950 Mm)</span>
-          <span><strong>SPACE</strong> Pause</span>
-          <span><strong>1 / 2 / 3 / 4</strong> Focus</span>
-          <span><strong>[ / ]</strong> Time Warp</span>
-        </aside>
+        <div class="hud-bottom-right">
+          <div class="hud-panel tactical-log" id="tactical-log" aria-label="Tactical event log"></div>
+          <aside class="hud-panel controls-legend" aria-label="Viewport controls">
+            <span><strong>1–6</strong> Focus</span>
+            <span><strong>R</strong> Rad</span>
+            <span><strong>L</strong> Drone</span>
+            <span><strong>F/G/T</strong> Weapons</span>
+            <span><strong>B</strong> Burn</span>
+            <span><strong>SPACE</strong> Pause</span>
+          </aside>
+        </div>
       </footer>
     </div>
 
