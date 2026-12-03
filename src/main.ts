@@ -228,6 +228,8 @@ function createEarthMesh(radiusM: number): THREE.Group {
       uGlowColor: { value: new THREE.Color(0x38bdf8) },
     },
     vertexShader: `
+      #include <common>
+      #include <logdepthbuf_pars_vertex>
       varying vec3 vNormalWorld;
       varying vec3 vViewDir;
       void main() {
@@ -235,9 +237,11 @@ function createEarthMesh(radiusM: number): THREE.Group {
         vNormalWorld = normalize(normalMatrix * normal);
         vViewDir = normalize(-mvPos.xyz);
         gl_Position = projectionMatrix * mvPos;
+        #include <logdepthbuf_vertex>
       }
     `,
     fragmentShader: `
+      #include <logdepthbuf_pars_fragment>
       uniform vec3 uGlowColor;
       varying vec3 vNormalWorld;
       varying vec3 vViewDir;
@@ -245,6 +249,7 @@ function createEarthMesh(radiusM: number): THREE.Group {
         float rim = 1.0 - max(dot(vNormalWorld, vViewDir), 0.0);
         float intensity = pow(rim, 3.2) * 0.65;
         gl_FragColor = vec4(uGlowColor, intensity);
+        #include <logdepthbuf_fragment>
       }
     `,
     transparent: true,
@@ -1211,27 +1216,36 @@ async function bootstrap(): Promise<void> {
       sunLight.target.updateMatrixWorld();
     }
 
+    // Fade out orbit trajectory lines at close zoom where coarse orbital chords diverge from ship hulls
+    const orbitLineFade = THREE.MathUtils.smoothstep(orbitCam.distanceM, 1_500, 4_500);
+    const showOrbitLines = orbitLineFade > 0.005;
+
     // Update current cyan ship orbit trajectory line
     const refBody = simState.bodies.find((b) => b.id === simState.referenceBodyId) ?? earthBody;
-    const shipOrbitAttr = shipOrbitLine.geometry.getAttribute('position') as THREE.BufferAttribute;
-    const shipPosArr = shipOrbitAttr.array as Float32Array;
-    const sampleCount = Math.min(cachedTrajectory.length, ORBIT_SEGMENTS + 1);
-    for (let i = 0; i < sampleCount; i++) {
-      relativeOffsetToCameraSpace(
-        refBody.position,
-        cachedTrajectory[i].relativePosition,
-        camWorld,
-        tmpVec
-      );
-      shipPosArr[i * 3] = tmpVec.x;
-      shipPosArr[i * 3 + 1] = tmpVec.y;
-      shipPosArr[i * 3 + 2] = tmpVec.z;
+    shipOrbitLine.visible = showOrbitLines;
+    if (showOrbitLines) {
+      (shipOrbitLine.material as THREE.LineBasicMaterial).opacity = 0.85 * orbitLineFade;
+      const shipOrbitAttr = shipOrbitLine.geometry.getAttribute('position') as THREE.BufferAttribute;
+      const shipPosArr = shipOrbitAttr.array as Float32Array;
+      const sampleCount = Math.min(cachedTrajectory.length, ORBIT_SEGMENTS + 1);
+      for (let i = 0; i < sampleCount; i++) {
+        relativeOffsetToCameraSpace(
+          refBody.position,
+          cachedTrajectory[i].relativePosition,
+          camWorld,
+          tmpVec
+        );
+        shipPosArr[i * 3] = tmpVec.x;
+        shipPosArr[i * 3 + 1] = tmpVec.y;
+        shipPosArr[i * 3 + 2] = tmpVec.z;
+      }
+      shipOrbitAttr.needsUpdate = true;
     }
-    shipOrbitAttr.needsUpdate = true;
 
     // Update amber post-burn predicted trajectory line
-    if (cachedManeuverPred && cachedManeuverPred.samples.length > 1) {
+    if (showOrbitLines && cachedManeuverPred && cachedManeuverPred.samples.length > 1) {
       maneuverOrbitLine.visible = true;
+      (maneuverOrbitLine.material as THREE.LineBasicMaterial).opacity = 0.92 * orbitLineFade;
       const manAttr = maneuverOrbitLine.geometry.getAttribute('position') as THREE.BufferAttribute;
       const manArr = manAttr.array as Float32Array;
       const manCount = Math.min(cachedManeuverPred.samples.length, ORBIT_SEGMENTS + 1);

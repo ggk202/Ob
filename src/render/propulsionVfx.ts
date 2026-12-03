@@ -4,6 +4,9 @@ import type { ShipState } from '../sim/types.ts';
 import type { LoadedShipModel } from './shipLoader.ts';
 
 const PLUME_VERTEX_SHADER = /* glsl */ `
+  #include <common>
+  #include <logdepthbuf_pars_vertex>
+
   varying vec2 vUv;
   varying vec3 vNormalView;
   varying vec3 vViewDir;
@@ -14,10 +17,13 @@ const PLUME_VERTEX_SHADER = /* glsl */ `
     vNormalView = normalize(normalMatrix * normal);
     vViewDir = normalize(-mvPos.xyz);
     gl_Position = projectionMatrix * mvPos;
+    #include <logdepthbuf_vertex>
   }
 `;
 
 const PLUME_FRAGMENT_SHADER = /* glsl */ `
+  #include <logdepthbuf_pars_fragment>
+
   uniform float uTime;
   uniform float uThrottle;
   uniform float uStyle;
@@ -62,10 +68,13 @@ const PLUME_FRAGMENT_SHADER = /* glsl */ `
     // Stealth 2D nozzle (uStyle == 3.0) has a cooler, slightly tighter baffled IR signature
     float gain = (uStyle > 2.5) ? 1.15 : (uStyle > 1.5 ? 1.85 : 1.45);
     gl_FragColor = vec4(col * gain, clamp(alpha * 0.92, 0.0, 1.0));
+    #include <logdepthbuf_fragment>
   }
 `;
 
 const RCS_FRAGMENT_SHADER = /* glsl */ `
+  #include <logdepthbuf_pars_fragment>
+
   uniform float uIntensity;
   uniform float uTime;
 
@@ -81,6 +90,7 @@ const RCS_FRAGMENT_SHADER = /* glsl */ `
     float shimmer = 0.88 + 0.12 * sin(axial * 20.0 - uTime * 30.0);
     vec3 coldGas = vec3(0.78, 0.92, 1.0);
     gl_FragColor = vec4(coldGas * 1.15, clamp(fade * edge * shimmer * uIntensity * 0.72, 0.0, 0.85));
+    #include <logdepthbuf_fragment>
   }
 `;
 
@@ -106,14 +116,9 @@ function createPlumeGeometry(
   length: number,
   flattenY = 1.0
 ): THREE.BufferGeometry {
-  // CylinderGeometry spans y in [-0.5, +0.5] with uv.y = 1 at +0.5 and 0 at -0.5.
-  // Rotate +90 deg around X -> +Y maps to +Z, then shift +0.5*length along +Z.
+  // CylinderGeometry spans y in [-0.5, +0.5] with uv.y = 0 at -0.5 (rStart, nozzle) and 1 at +0.5 (rEnd, far tip).
+  // Rotate +90 deg around X -> -Y maps to -Z and +Y maps to +Z, then shift +0.5*length along +Z.
   const geo = new THREE.CylinderGeometry(rEnd, rStart, length, 20, 12, true);
-  // Flip V so uv.y = 0 at nozzle exit (z=0) and 1 at far tip (z=length)
-  const uv = geo.getAttribute('uv');
-  for (let i = 0; i < uv.count; i++) {
-    uv.setY(i, 1.0 - uv.getY(i));
-  }
   geo.rotateX(Math.PI * 0.5);
   geo.translate(0, 0, length * 0.5);
   if (flattenY !== 1.0) {
