@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import './style.css';
 import { computeDeltaV, getShipBlueprint, SPECTER_DRONE } from './data/shipSchema.ts';
 import { CombatVfxManager } from './render/combatVfx.ts';
+import { EarthSystem } from './render/earthRenderer.ts';
 import {
   relativeOffsetToCameraSpace,
   SeamlessOrbitCamera,
@@ -108,58 +109,8 @@ function createStarfield(): THREE.Points {
 
   const points = new THREE.Points(geometry, material);
   points.frustumCulled = false;
+  points.renderOrder = -5;
   return points;
-}
-
-function createEarthTexture(): THREE.CanvasTexture {
-  const width = 1024;
-  const height = 512;
-  const canvas = document.createElement('canvas');
-  canvas.width = width;
-  canvas.height = height;
-  const ctx = canvas.getContext('2d')!;
-
-  const grad = ctx.createLinearGradient(0, 0, 0, height);
-  grad.addColorStop(0, '#cbd5e1');
-  grad.addColorStop(0.08, '#10294a');
-  grad.addColorStop(0.5, '#0b2242');
-  grad.addColorStop(0.92, '#10294a');
-  grad.addColorStop(1, '#cbd5e1');
-  ctx.fillStyle = grad;
-  ctx.fillRect(0, 0, width, height);
-
-  let seed = 90210;
-  const rand = () => {
-    seed = (seed * 1664525 + 1013904223) >>> 0;
-    return seed / 4294967296;
-  };
-
-  ctx.fillStyle = 'rgba(34, 62, 54, 0.85)';
-  for (let i = 0; i < 65; i++) {
-    const cx = rand() * width;
-    const cy = 65 + rand() * (height - 130);
-    const rx = 20 + rand() * 85;
-    const ry = 12 + rand() * 44;
-    ctx.beginPath();
-    ctx.ellipse(cx, cy, rx, ry, rand() * Math.PI, 0, Math.PI * 2);
-    ctx.fill();
-  }
-
-  ctx.fillStyle = 'rgba(226, 232, 240, 0.12)';
-  for (let i = 0; i < 90; i++) {
-    const cx = rand() * width;
-    const cy = rand() * height;
-    const rx = 35 + rand() * 140;
-    const ry = 4 + rand() * 14;
-    ctx.beginPath();
-    ctx.ellipse(cx, cy, rx, ry, (rand() - 0.5) * 0.25, 0, Math.PI * 2);
-    ctx.fill();
-  }
-
-  const texture = new THREE.CanvasTexture(canvas);
-  texture.colorSpace = THREE.SRGBColorSpace;
-  texture.wrapS = THREE.RepeatWrapping;
-  return texture;
 }
 
 function createMoonTexture(): THREE.CanvasTexture {
@@ -210,55 +161,6 @@ function createMoonTexture(): THREE.CanvasTexture {
   texture.colorSpace = THREE.SRGBColorSpace;
   texture.wrapS = THREE.RepeatWrapping;
   return texture;
-}
-
-function createEarthMesh(radiusM: number): THREE.Group {
-  const group = new THREE.Group();
-  const geo = new THREE.SphereGeometry(radiusM, 96, 64);
-  const mat = new THREE.MeshStandardMaterial({
-    map: createEarthTexture(),
-    roughness: 0.78,
-    metalness: 0.08,
-  });
-  group.add(new THREE.Mesh(geo, mat));
-
-  const atmoGeo = new THREE.SphereGeometry(radiusM * 1.016, 64, 48);
-  const atmoMat = new THREE.ShaderMaterial({
-    uniforms: {
-      uGlowColor: { value: new THREE.Color(0x38bdf8) },
-    },
-    vertexShader: `
-      #include <common>
-      #include <logdepthbuf_pars_vertex>
-      varying vec3 vNormalWorld;
-      varying vec3 vViewDir;
-      void main() {
-        vec4 mvPos = modelViewMatrix * vec4(position, 1.0);
-        vNormalWorld = normalize(normalMatrix * normal);
-        vViewDir = normalize(-mvPos.xyz);
-        gl_Position = projectionMatrix * mvPos;
-        #include <logdepthbuf_vertex>
-      }
-    `,
-    fragmentShader: `
-      #include <logdepthbuf_pars_fragment>
-      uniform vec3 uGlowColor;
-      varying vec3 vNormalWorld;
-      varying vec3 vViewDir;
-      void main() {
-        float rim = 1.0 - max(dot(vNormalWorld, vViewDir), 0.0);
-        float intensity = pow(rim, 3.2) * 0.65;
-        gl_FragColor = vec4(uGlowColor, intensity);
-        #include <logdepthbuf_fragment>
-      }
-    `,
-    transparent: true,
-    blending: THREE.AdditiveBlending,
-    depthWrite: false,
-    side: THREE.FrontSide,
-  });
-  group.add(new THREE.Mesh(atmoGeo, atmoMat));
-  return group;
 }
 
 function createMoonMesh(radiusM: number): THREE.Mesh {
@@ -460,10 +362,14 @@ async function bootstrap(): Promise<void> {
   const getEarthBody = (): GravityBody => simState.bodies.find((b) => b.id === 'earth')!;
   const getMoonBody = (): GravityBody => simState.bodies.find((b) => b.id === 'moon')!;
 
-  // Planetary meshes
-  const earthGroup = createEarthMesh(PHYSICAL_CONSTANTS.EARTH_RADIUS_M);
+  // Planetary meshes (multi-layer physically shaded Earth + Moon)
+  const earthSystem = new EarthSystem({
+    radiusM: PHYSICAL_CONSTANTS.EARTH_RADIUS_M,
+    sunDir,
+    renderer,
+  });
   const moonMesh = createMoonMesh(PHYSICAL_CONSTANTS.MOON_RADIUS_M);
-  scene.add(earthGroup);
+  scene.add(earthSystem.group);
   scene.add(moonMesh);
 
   // Orbit trajectory lines (current cyan + post-burn amber + Moon ring)
@@ -1167,8 +1073,7 @@ async function bootstrap(): Promise<void> {
     const camWorld = orbitCam.cameraWorldPos;
 
     // Position planetary spheres relative to floating origin
-    toCameraRelative(earthBody.position, camWorld, earthGroup.position);
-    earthGroup.rotation.y = simState.simTimeSec * ((Math.PI * 2) / 86164);
+    earthSystem.update(earthBody.position, camWorld, simState.simTimeSec, sunDir);
 
     toCameraRelative(moonBody.position, camWorld, moonMesh.position);
     moonMesh.rotation.y = simState.simTimeSec * ((Math.PI * 2) / 2_360_591);
