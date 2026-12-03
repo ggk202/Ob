@@ -462,16 +462,20 @@ const EARTH_SURFACE_FRAGMENT = /* glsl */ `
     float gradLon = (normData.r - 0.5) * 2.0;
     float gradLat = (normData.g - 0.5) * 2.0;
 
-    // Procedural 3D micro-bump gradient on land (mountain ridges) + gentle swell ripple on ocean
-    float microSlopeE = (vnoise3((pLocal + localEast * 0.002) * 105.0) - micro2) * 1.85 * isLand * (0.4 + landAlt * 1.7);
-    float microSlopeN = (vnoise3((pLocal + localNorth * 0.002) * 105.0) - micro2) * 1.85 * isLand * (0.4 + landAlt * 1.7);
-    float seaWaveE = (micro3 - 0.5) * 0.045 * (1.0 - isLand);
-    float seaWaveN = (micro2 - 0.5) * 0.045 * (1.0 - isLand);
+    // True finite-difference 3D micro-bump gradient (matched to micro2 frequency & offset) + gentle ocean swell
+    vec3 micro2Offset = vec3(-8.3, 4.9, -2.7);
+    float epsMicro = 0.0012;
+    float microSlopeE = (vnoise3((pLocal + localEast * epsMicro) * 118.0 + micro2Offset) - micro2)
+      * 0.85 * isLand * (0.25 + landAlt * 1.05);
+    float microSlopeN = (vnoise3((pLocal + localNorth * epsMicro) * 118.0 + micro2Offset) - micro2)
+      * 0.85 * isLand * (0.25 + landAlt * 1.05);
+    float seaWaveE = (micro3 - 0.5) * 0.04 * (1.0 - isLand);
+    float seaWaveN = (micro2 - 0.5) * 0.04 * (1.0 - isLand);
 
     vec3 localPerturbed = normalize(
       pLocal
-      - localEast * (gradLon * 1.45 + microSlopeE + seaWaveE)
-      - localNorth * (gradLat * 1.45 + microSlopeN + seaWaveN)
+      - localEast * (gradLon * 0.58 + microSlopeE + seaWaveE)
+      - localNorth * (gradLat * 0.58 + microSlopeN + seaWaveN)
     );
     vec3 N = normalize(uPlanetRotMat * localPerturbed);
     vec3 Ngeom = normalize(vWorldNormal);
@@ -480,7 +484,9 @@ const EARTH_SURFACE_FRAGMENT = /* glsl */ `
 
     float NdotL = dot(N, L);
     float geomNdotL = dot(Ngeom, L);
-    float dayTerm = max(NdotL, 0.0) * smoothstep(-0.08, 0.08, geomNdotL);
+    // Blend a touch of macro geometric illumination so steep shaded mountain slopes stay softly lit by sky bounce
+    float litRelief = mix(max(NdotL, 0.0), max(geomNdotL, 0.0), 0.16);
+    float dayTerm = litRelief * smoothstep(-0.08, 0.08, geomNdotL);
 
     // --- 3. ANALYTICAL CLOUD SHADOWS CAST ONTO SURFACE ---
     float cloudShadow = 0.0;
@@ -511,7 +517,7 @@ const EARTH_SURFACE_FRAGMENT = /* glsl */ `
 
     // Subtle blue Rayleigh sky ambient on sunlit hemisphere + faint terminator twilight bounce
     float twilight = smoothstep(-0.22, 0.25, geomNdotL);
-    vec3 skyBounce = albedo * vec3(0.055, 0.11, 0.21) * twilight * (1.0 - cloudShadow * 0.35);
+    vec3 skyBounce = albedo * vec3(0.075, 0.14, 0.26) * twilight * (1.0 - cloudShadow * 0.35);
 
     // --- 5. NIGHT-SIDE CITY LIGHTS (crisp pinpoint urban constellations & golden metro cores) ---
     float nightMask = smoothstep(0.05, -0.15, geomNdotL);
